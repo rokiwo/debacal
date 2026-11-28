@@ -2195,7 +2195,7 @@ export const App: React.FC = () => {
     : store.shifts[`${selectedDate}_${activePartner}`];
 
   return (
-    <div className="min-h-screen pc-app-bg flex flex-col pb-24">
+    <div className="min-h-screen pc-app-bg flex flex-col">
       {/* トースト通知 */}
       {toastText && (
         <div className="fixed top-16 left-1/2 -translate-x-1/2 z-50 px-4 py-2 rounded-full bg-stone-800/95 text-white text-xs font-extrabold shadow-lg animate-pop whitespace-nowrap">

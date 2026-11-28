@@ -140,15 +140,15 @@ export const StampDrawer: React.FC<StampDrawerProps> = ({
 
   if (!isOpen) {
     return (
-      <nav className="fixed bottom-2.5 inset-x-2.5 z-30 pb-[env(safe-area-inset-bottom)] pointer-events-none">
-        <div className="max-w-lg mx-auto px-2 py-1.5 rounded-[26px] pc-dock-pill grid grid-cols-5 gap-1.5 pointer-events-auto">
+      <nav className="fixed bottom-2 inset-x-2.5 z-30 pb-[env(safe-area-inset-bottom)] pointer-events-none">
+        <div className="max-w-md mx-auto px-2 py-1.5 rounded-[24px] pc-dock-pill grid grid-cols-4 gap-1.5 pointer-events-auto">
           <button
             type="button"
             onClick={() => onToggleOpen(true)}
             className="flex flex-col items-center justify-center py-1.5 px-1 rounded-2xl pc-accent-soft active:scale-90 transition-all duration-150"
             title="シフトスタンプおよび残業・休日出勤の入力パネルを開きます"
           >
-            <Stamp className="w-[19px] h-[19px]" style={{ color: 'var(--pc-accent)' }} />
+            <Stamp className="w-5 h-5" style={{ color: 'var(--pc-accent)' }} />
             <span className="text-[10px] font-extrabold mt-0.5 leading-tight">
               シフト
             </span>
@@ -156,20 +156,8 @@ export const StampDrawer: React.FC<StampDrawerProps> = ({
 
           <button
             type="button"
-            onClick={onOpenTaskManager || onOpenWidgetModal}
-            className="flex flex-col items-center justify-center py-1.5 px-1 rounded-2xl hover:bg-stone-100/80 text-stone-600 active:scale-90 transition-all duration-150"
-            title="タスク専用カレンダー ＆ Googleタスク連携を開く"
-          >
-            <CheckSquare className="w-[19px] h-[19px] text-[#52B788]" />
-            <span className="text-[10px] font-extrabold mt-0.5 leading-tight">
-              タスク
-            </span>
-          </button>
-
-          <button
-            type="button"
             onClick={onOpenDayDetail}
-            className="flex flex-col items-center justify-center py-1.5 px-1 rounded-2xl pc-accent-grad text-white shadow-md -mt-1.5 mb-0.5 active:scale-90 transition-all duration-150"
+            className="flex flex-col items-center justify-center py-1.5 px-1 rounded-2xl pc-accent-grad text-white shadow-md active:scale-90 transition-all duration-150"
             title={`${formatSelectedDate(selectedDate)}の予定・詳細を開く`}
           >
             <CalendarPlus className="w-5 h-5" />
@@ -180,31 +168,31 @@ export const StampDrawer: React.FC<StampDrawerProps> = ({
 
           <button
             type="button"
-            onClick={onOpenShoppingList}
-            className="relative flex flex-col items-center justify-center py-1.5 px-1 rounded-2xl hover:bg-emerald-50/80 text-emerald-700 active:scale-90 transition-all duration-150"
-            title="ふたりの買い物・ほしい物リストを開く"
+            onClick={onOpenTaskManager || onOpenWidgetModal}
+            className="flex flex-col items-center justify-center py-1.5 px-1 rounded-2xl hover:bg-stone-100/80 text-stone-600 active:scale-90 transition-all duration-150"
+            title="タスク専用カレンダー ＆ Googleタスク連携を開く"
           >
-            <ShoppingCart className="w-[19px] h-[19px] text-emerald-600" />
+            <CheckSquare className="w-5 h-5 text-[#52B788]" />
             <span className="text-[10px] font-extrabold mt-0.5 leading-tight">
-              買い物
+              タスク
             </span>
-            {shoppingUnboughtCount > 0 && (
-              <span className="absolute top-0.5 right-1.5 min-w-[16px] h-4 px-1 rounded-full bg-emerald-500 text-white font-black text-[9px] flex items-center justify-center shadow-xs">
-                {shoppingUnboughtCount}
-              </span>
-            )}
           </button>
 
           <button
             type="button"
-            onClick={onOpenImageOcrModal}
-            className="flex flex-col items-center justify-center py-1.5 px-1 rounded-2xl hover:bg-sky-50/80 text-sky-700 active:scale-90 transition-all duration-150"
-            title="AIシフト表読取を開く"
+            onClick={onOpenShoppingList}
+            className="relative flex flex-col items-center justify-center py-1.5 px-1 rounded-2xl hover:bg-emerald-50/80 text-emerald-700 active:scale-90 transition-all duration-150"
+            title="ふたりの買い物・ほしい物リストを開く"
           >
-            <Camera className="w-[19px] h-[19px] text-[#38B2AC]" />
+            <ShoppingCart className="w-5 h-5 text-emerald-600" />
             <span className="text-[10px] font-extrabold mt-0.5 leading-tight">
-              AI読取
+              買い物
             </span>
+            {shoppingUnboughtCount > 0 && (
+              <span className="absolute top-0.5 right-2 min-w-[16px] h-4 px-1 rounded-full bg-emerald-500 text-white font-black text-[9px] flex items-center justify-center shadow-xs">
+                {shoppingUnboughtCount}
+              </span>
+            )}
           </button>
         </div>
       </nav>

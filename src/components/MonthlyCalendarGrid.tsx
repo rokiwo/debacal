@@ -764,7 +764,7 @@ export const MonthlyCalendarGrid: React.FC<MonthlyCalendarGridProps> = ({
         touchStartY.current = null;
       }}
       className={`max-w-5xl mx-auto px-0.5 sm:px-4 pt-1 transition-all ${
-        stampModeActive ? 'pb-72' : 'pb-28'
+        stampModeActive ? 'pb-64' : 'pb-20'
       }`}
     >
       {/* カレンダー上部スリムバー（左：凡例 右：7列マス目 ⇔ 縦1列リスト切替） */}
@@ -1100,6 +1100,16 @@ export const MonthlyCalendarGrid: React.FC<MonthlyCalendarGridProps> = ({
                 key={cell.dateStr}
                 onClick={() => handleDateCellTap(cell.dateStr)}
                 onDoubleClick={() => triggerDoubleTap(cell.dateStr)}
+                style={
+                  isSelected
+                    ? {
+                        borderColor: 'var(--pc-accent)',
+                        boxShadow: stampModeActive
+                          ? '0 0 0 2.5px var(--pc-accent), 0 4px 12px rgba(0,0,0,0.08)'
+                          : '0 0 0 2px var(--pc-accent)',
+                      }
+                    : undefined
+                }
                 className={`group relative flex flex-col rounded-lg sm:rounded-2xl border transition-all cursor-pointer select-none overflow-hidden ${
                   isExpandedView ? 'min-h-[105px] sm:min-h-[136px]' : 'min-h-[82px] sm:min-h-[118px]'
                 } ${
@@ -1108,13 +1118,7 @@ export const MonthlyCalendarGrid: React.FC<MonthlyCalendarGridProps> = ({
                   isBothHoliday && cell.isCurrentMonth
                     ? 'bg-gradient-to-b from-[#FFF0F5] via-white to-[#FFF9FB] border-[#FFB3C6] shadow-xs'
                     : 'border-stone-200/80 active:scale-[0.98]'
-                } ${
-                  isSelected
-                    ? stampModeActive
-                      ? 'ring-2 sm:ring-3 ring-[#FF8FAB] border-[#FF8FAB] shadow-md z-10'
-                      : 'ring-2 ring-[#FF8FAB] border-[#FF8FAB] bg-[#FFFDFD] shadow-sm z-10'
-                    : ''
-                } p-[2px] sm:p-1.5`}
+                } ${isSelected ? 'z-10' : ''} p-[2px] sm:p-1.5`}
               >
                 {/* 1. 日付ヘッダー行 */}
                 <div className="flex items-center justify-between gap-0.5 mb-0.5 px-0.5">
@@ -1122,9 +1126,9 @@ export const MonthlyCalendarGrid: React.FC<MonthlyCalendarGridProps> = ({
                     <span
                       className={`inline-flex items-center justify-center text-[11px] sm:text-sm font-black leading-none ${
                         cell.isToday
-                          ? 'w-4.5 h-4.5 sm:w-6 sm:h-6 rounded-full bg-[#FF8FAB] text-white shadow-2xs'
+                          ? 'w-4.5 h-4.5 sm:w-6 sm:h-6 rounded-full pc-accent-grad text-white shadow-xs'
                           : isSelected
-                          ? 'w-4.5 h-4.5 sm:w-6 sm:h-6 rounded-full bg-[#FFE5EC] text-[#9E2A47]'
+                          ? 'w-4.5 h-4.5 sm:w-6 sm:h-6 rounded-full pc-accent-soft'
                           : dateTextColor
                       }`}
                     >
