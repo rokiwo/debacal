@@ -2306,10 +2306,12 @@ export const App: React.FC = () => {
 
   return (
     <div className="min-h-[100dvh] pc-app-bg flex flex-col">
-      {/* トースト通知 */}
+      {/* トースト通知（中央揃え・折り返し対応で画面端に見切れない） */}
       {toastText && (
-        <div className="fixed top-16 left-1/2 -translate-x-1/2 z-50 px-4 py-2 rounded-full bg-stone-800/95 text-white text-xs font-extrabold shadow-lg animate-pop whitespace-nowrap">
-          {toastText}
+        <div className="fixed top-16 inset-x-3 z-[90] flex justify-center pointer-events-none">
+          <div className="max-w-sm px-4 py-2.5 rounded-2xl bg-stone-900/95 text-white text-xs font-extrabold shadow-xl animate-pop text-center leading-snug break-words">
+            {toastText}
+          </div>
         </div>
       )}
 
