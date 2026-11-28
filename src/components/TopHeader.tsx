@@ -13,7 +13,10 @@ import {
   Plus,
   Timer,
   Camera,
+  Palette,
+  Check,
 } from 'lucide-react';
+import { APP_THEMES, AppThemeId } from '../utils/theme';
 import {
   CalendarCategoryItem,
   CoupleMetadata,
@@ -84,6 +87,8 @@ interface TopHeaderProps {
   onOpenSharedKeywordModal?: () => void;
   partnerNewCount?: number;
   onOpenPartnerEvents?: () => void;
+  uiTheme?: AppThemeId;
+  onChangeUiTheme?: (theme: AppThemeId) => void;
 }
 
 export function formatLastSeen(isoStr?: string): string {
@@ -147,10 +152,13 @@ export const TopHeader: React.FC<TopHeaderProps> = ({
   onOpenSharedKeywordModal,
   partnerNewCount = 0,
   onOpenPartnerEvents,
+  uiTheme = 'sakura',
+  onChangeUiTheme,
 }) => {
   const [showHolidayPopup, setShowHolidayPopup] = useState(false);
   const [showOvertimePopup, setShowOvertimePopup] = useState(false);
   const [showMonthPicker, setShowMonthPicker] = useState(false);
+  const [showThemePicker, setShowThemePicker] = useState(false);
 
   const partnerA = metadata.partners.partnerA;
   const partnerB = metadata.partners.partnerB;
@@ -161,7 +169,7 @@ export const TopHeader: React.FC<TopHeaderProps> = ({
   const sortedCategories = [...categories].sort((a, b) => a.order - b.order);
 
   return (
-    <header className="sticky top-0 z-30 bg-[#FFFBF7]/95 backdrop-blur-md border-b border-[#FFE5EC] shadow-xs">
+    <header className="sticky top-0 z-30 pc-header-glass shadow-xs">
       <div className="max-w-5xl mx-auto px-2 sm:px-4 pt-1.5 pb-1.5 space-y-1.5">
         {/* 1段目：年月ナビゲーション ＆ [写真] [人(パートナー切替)] [更新] [設定]（全て綺麗に上段に収まる配置） */}
         <div className="flex items-center justify-between gap-1 sm:gap-2">
@@ -262,14 +270,83 @@ export const TopHeader: React.FC<TopHeaderProps> = ({
               </button>
             )}
 
+            {/* 🎨 テーマ着せ替えボタン */}
+            {onChangeUiTheme && (
+              <div className="relative shrink-0">
+                <button
+                  type="button"
+                  onClick={() => {
+                    setShowThemePicker(!showThemePicker);
+                    setShowMonthPicker(false);
+                    setShowHolidayPopup(false);
+                    setShowOvertimePopup(false);
+                  }}
+                  className="p-1 sm:p-1.5 rounded-xl bg-white border border-stone-200 text-stone-700 active:scale-90 shadow-2xs hover:bg-stone-50 transition-all"
+                  title="テーマカラーを着せ替え"
+                >
+                  <Palette className="w-3.5 h-3.5" style={{ color: 'var(--pc-accent)' }} />
+                </button>
+                {showThemePicker && (
+                  <>
+                    <div
+                      className="fixed inset-0 z-40"
+                      onClick={() => setShowThemePicker(false)}
+                    />
+                    <div className="absolute right-0 mt-2 w-56 z-50 rounded-2xl bg-white border border-stone-200/90 shadow-xl p-2 space-y-1 animate-pop">
+                      <div className="px-2 py-1 text-[10px] font-black text-stone-400 flex items-center justify-between">
+                        <span>🎨 テーマ着せ替え</span>
+                        <span>端末ごと保存</span>
+                      </div>
+                      {APP_THEMES.map((theme) => {
+                        const isSelected = uiTheme === theme.id;
+                        return (
+                          <button
+                            key={theme.id}
+                            type="button"
+                            onClick={() => {
+                              onChangeUiTheme(theme.id);
+                              setShowThemePicker(false);
+                            }}
+                            className={`w-full flex items-center justify-between gap-2 px-2.5 py-2 rounded-xl text-left transition-all active:scale-98 ${
+                              isSelected
+                                ? 'pc-accent-soft font-black'
+                                : 'hover:bg-stone-50 text-stone-700 font-bold'
+                            }`}
+                          >
+                            <div className="flex items-center gap-2 min-w-0">
+                              <span
+                                className="w-5 h-5 rounded-full border border-stone-300/70 shrink-0 flex items-center justify-center text-[10px] shadow-inner"
+                                style={{
+                                  background: `linear-gradient(135deg, ${theme.swatchBg} 45%, ${theme.swatchAccent} 55%)`,
+                                }}
+                              />
+                              <div className="min-w-0">
+                                <div className="text-xs leading-tight truncate">
+                                  {theme.emoji} {theme.label}
+                                </div>
+                                <div className="text-[9px] text-stone-400 font-bold truncate">
+                                  {theme.description}
+                                </div>
+                              </div>
+                            </div>
+                            {isSelected && <Check className="w-3.5 h-3.5 shrink-0" />}
+                          </button>
+                        );
+                      })}
+                    </div>
+                  </>
+                )}
+              </div>
+            )}
+
             {/* ⚙️ 設定（歯車マーク） */}
             <button
               type="button"
               onClick={onOpenSettings}
-              className="p-1 sm:p-1.5 rounded-xl bg-white border border-stone-200 text-stone-700 active:scale-90 shadow-2xs hover:bg-stone-50 shrink-0"
+              className="p-1 sm:p-1.5 rounded-xl bg-white border border-stone-200 text-stone-700 active:scale-90 shadow-2xs hover:bg-stone-50 shrink-0 transition-all"
               title="設定・クラウド同期・iCal連携"
             >
-              <Settings className="w-3.5 h-3.5 text-[#FF8FAB]" />
+              <Settings className="w-3.5 h-3.5" style={{ color: 'var(--pc-accent)' }} />
             </button>
           </div>
         </div>

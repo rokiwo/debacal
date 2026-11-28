@@ -2,14 +2,192 @@
 @tailwind components;
 @tailwind utilities;
 
+/* 🎨 テーマカラーCSS変数（さくら / グレージュ / ミント / スカイ / ミッドナイト） */
+:root,
+[data-theme='sakura'] {
+  --pc-bg: #FFFBF7;
+  --pc-bg-subtle: #FFF4F7;
+  --pc-surface: #FFFFFF;
+  --pc-surface-glass: rgba(255, 251, 247, 0.88);
+  --pc-dock-glass: rgba(255, 255, 255, 0.92);
+  --pc-border: #FFE0EA;
+  --pc-accent: #FF7B9C;
+  --pc-accent-2: #A77EE8;
+  --pc-accent-soft: #FFE8F0;
+  --pc-accent-text: #9E2A47;
+  --pc-text: #3F3A36;
+  --pc-text-muted: #78716C;
+  --pc-dock-shadow: 0 10px 30px -6px rgba(255, 123, 156, 0.24), 0 4px 12px -4px rgba(167, 126, 232, 0.14);
+}
+
+[data-theme='greige'] {
+  --pc-bg: #F9F6F1;
+  --pc-bg-subtle: #F2ECE3;
+  --pc-surface: #FFFFFF;
+  --pc-surface-glass: rgba(249, 246, 241, 0.9);
+  --pc-dock-glass: rgba(255, 253, 250, 0.94);
+  --pc-border: #E5DCD0;
+  --pc-accent: #9C7E63;
+  --pc-accent-2: #6D5B4B;
+  --pc-accent-soft: #EFE7DC;
+  --pc-accent-text: #5B4636;
+  --pc-text: #3A332D;
+  --pc-text-muted: #7C7267;
+  --pc-dock-shadow: 0 10px 30px -6px rgba(109, 91, 75, 0.2), 0 4px 12px -4px rgba(109, 91, 75, 0.12);
+}
+
+[data-theme='mint'] {
+  --pc-bg: #F3FAF7;
+  --pc-bg-subtle: #E6F6EF;
+  --pc-surface: #FFFFFF;
+  --pc-surface-glass: rgba(243, 250, 247, 0.9);
+  --pc-dock-glass: rgba(255, 255, 255, 0.93);
+  --pc-border: #CBECE0;
+  --pc-accent: #2EA37F;
+  --pc-accent-2: #38B2AC;
+  --pc-accent-soft: #DCF5EC;
+  --pc-accent-text: #165B46;
+  --pc-text: #2B3B35;
+  --pc-text-muted: #5F776E;
+  --pc-dock-shadow: 0 10px 30px -6px rgba(46, 163, 127, 0.22), 0 4px 12px -4px rgba(56, 178, 172, 0.12);
+}
+
+[data-theme='sky'] {
+  --pc-bg: #F3F8FD;
+  --pc-bg-subtle: #E7F2FC;
+  --pc-surface: #FFFFFF;
+  --pc-surface-glass: rgba(243, 248, 253, 0.9);
+  --pc-dock-glass: rgba(255, 255, 255, 0.93);
+  --pc-border: #CEE4FA;
+  --pc-accent: #3B8EE6;
+  --pc-accent-2: #6366F1;
+  --pc-accent-soft: #DFEEFD;
+  --pc-accent-text: #1D4F8A;
+  --pc-text: #273447;
+  --pc-text-muted: #64748B;
+  --pc-dock-shadow: 0 10px 30px -6px rgba(59, 142, 230, 0.22), 0 4px 12px -4px rgba(99, 102, 241, 0.14);
+}
+
+[data-theme='midnight'] {
+  --pc-bg: #0F131C;
+  --pc-bg-subtle: #171D2B;
+  --pc-surface: #1B2232;
+  --pc-surface-glass: rgba(15, 19, 28, 0.9);
+  --pc-dock-glass: rgba(24, 31, 46, 0.94);
+  --pc-border: #2B354B;
+  --pc-accent: #818CF8;
+  --pc-accent-2: #EC4899;
+  --pc-accent-soft: #262E45;
+  --pc-accent-text: #C7D2FE;
+  --pc-text: #E5E9F2;
+  --pc-text-muted: #94A3B8;
+  --pc-dock-shadow: 0 12px 32px -6px rgba(0, 0, 0, 0.65), 0 0 0 1px rgba(129, 140, 248, 0.18);
+}
+
 @layer base {
   body {
     font-family: 'Zen Maru Gothic', 'M PLUS Rounded 1c', -apple-system, BlinkMacSystemFont,
       'Hiragino Maru Gothic ProN', 'Yu Gothic', sans-serif;
-    background-color: #FFFBF7;
-    color: #44403c;
+    background-color: var(--pc-bg);
+    color: var(--pc-text);
     -webkit-tap-highlight-color: transparent;
+    transition: background-color 0.28s ease, color 0.28s ease;
   }
+}
+
+/* 🌙 ミッドナイト（ダークモード）時の既存カード・文字の自動調和 */
+[data-theme='midnight'] .bg-white,
+[data-theme='midnight'] .bg-white\/95,
+[data-theme='midnight'] .bg-white\/90,
+[data-theme='midnight'] .bg-\[\#FFFBF7\],
+[data-theme='midnight'] .bg-\[\#FFFBF7\]\/95 {
+  background-color: var(--pc-surface) !important;
+}
+[data-theme='midnight'] .bg-stone-50,
+[data-theme='midnight'] .bg-stone-50\/90,
+[data-theme='midnight'] .bg-stone-100,
+[data-theme='midnight'] .bg-stone-100\/80,
+[data-theme='midnight'] .bg-\[\#FFF0F5\],
+[data-theme='midnight'] .bg-\[\#F4FBF8\] {
+  background-color: #212A3E !important;
+}
+[data-theme='midnight'] .border-stone-200,
+[data-theme='midnight'] .border-stone-200\/90,
+[data-theme='midnight'] .border-stone-200\/80,
+[data-theme='midnight'] .border-stone-100,
+[data-theme='midnight'] .border-\[\#FFE5EC\] {
+  border-color: var(--pc-border) !important;
+}
+[data-theme='midnight'] .text-stone-800,
+[data-theme='midnight'] .text-stone-700 {
+  color: #EEF2F8 !important;
+}
+[data-theme='midnight'] .text-stone-600,
+[data-theme='midnight'] .text-stone-500 {
+  color: #A7B4C9 !important;
+}
+[data-theme='midnight'] .text-stone-400 {
+  color: #7E8CA4 !important;
+}
+
+/* ✨ テーマ連動ユーティリティクラス */
+.pc-app-bg {
+  background-color: var(--pc-bg);
+  color: var(--pc-text);
+  transition: background-color 0.28s ease, color 0.28s ease;
+}
+.pc-header-glass {
+  background-color: var(--pc-surface-glass);
+  border-bottom: 1px solid var(--pc-border);
+  backdrop-filter: blur(18px);
+  -webkit-backdrop-filter: blur(18px);
+  transition: background-color 0.28s ease, border-color 0.28s ease;
+}
+.pc-dock-pill {
+  background-color: var(--pc-dock-glass);
+  border: 1px solid var(--pc-border);
+  box-shadow: var(--pc-dock-shadow);
+  backdrop-filter: blur(20px);
+  -webkit-backdrop-filter: blur(20px);
+  transition: background-color 0.28s ease, border-color 0.28s ease, box-shadow 0.28s ease;
+}
+.pc-accent-grad {
+  background-image: linear-gradient(135deg, var(--pc-accent), var(--pc-accent-2));
+}
+.pc-accent-soft {
+  background-color: var(--pc-accent-soft);
+  color: var(--pc-accent-text);
+}
+
+/* 🎬 なめらかなマイクロアニメーション */
+@keyframes pcPopIn {
+  0% {
+    opacity: 0;
+    transform: translateY(8px) scale(0.97);
+  }
+  100% {
+    opacity: 1;
+    transform: translateY(0) scale(1);
+  }
+}
+
+@keyframes pcSheetUp {
+  0% {
+    opacity: 0;
+    transform: translateY(20px);
+  }
+  100% {
+    opacity: 1;
+    transform: translateY(0);
+  }
+}
+
+.animate-pop {
+  animation: pcPopIn 0.22s cubic-bezier(0.22, 1, 0.36, 1) both;
+}
+
+.animate-sheet {
+  animation: pcSheetUp 0.26s cubic-bezier(0.22, 1, 0.36, 1) both;
 }
 
 /* スクロールバー非表示ユーティリティ */

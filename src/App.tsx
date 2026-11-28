@@ -54,6 +54,12 @@ import {
   getCustomKeywordDef,
 } from './utils/storage';
 import { MonthlyOvertimeSummary, TopHeader } from './components/TopHeader';
+import {
+  AppThemeId,
+  applyThemeToDocument,
+  loadSavedThemeId,
+  saveAndApplyTheme,
+} from './utils/theme';
 import { MonthlyCalendarGrid } from './components/MonthlyCalendarGrid';
 import { StampDrawer, StampDrawerTab } from './components/StampDrawer';
 import { DayDetailModal } from './components/DayDetailModal';
@@ -96,6 +102,17 @@ export const App: React.FC = () => {
     setStoreState(next);
   }, []);
   const [isLoaded, setIsLoaded] = useState(false);
+
+  // 🎨 UIテーマ着せ替え（デバッグ版先行：さくら / グレージュ / ミント / スカイ / ミッドナイト）
+  const [uiTheme, setUiTheme] = useState<AppThemeId>(() => {
+    const saved = loadSavedThemeId();
+    applyThemeToDocument(saved);
+    return saved;
+  });
+  const handleChangeUiTheme = useCallback((nextTheme: AppThemeId) => {
+    setUiTheme(nextTheme);
+    saveAndApplyTheme(nextTheme);
+  }, []);
 
   // デフォルトで「📅月間カレンダー」画面で起動（ウィジェットはヘッダーの「🏠ウィジェット」ボタンから閲覧可能）
   const [isWidgetMode, setIsWidgetMode] = useState<boolean>(() => {
@@ -2178,7 +2195,7 @@ export const App: React.FC = () => {
     : store.shifts[`${selectedDate}_${activePartner}`];
 
   return (
-    <div className="min-h-screen bg-[#FFFBF7] text-stone-700 flex flex-col">
+    <div className="min-h-screen pc-app-bg flex flex-col pb-24">
       {/* トースト通知 */}
       {toastText && (
         <div className="fixed top-16 left-1/2 -translate-x-1/2 z-50 px-4 py-2 rounded-full bg-stone-800/95 text-white text-xs font-extrabold shadow-lg animate-pop whitespace-nowrap">
@@ -2275,6 +2292,8 @@ export const App: React.FC = () => {
             onOpenSharedKeywordModal={openSharedKeywordModal}
             partnerNewCount={partnerNewCount}
             onOpenPartnerEvents={openPartnerEventsModal}
+            uiTheme={uiTheme}
+            onChangeUiTheme={handleChangeUiTheme}
           />
 
           {/* 🌟 翌日以降にアプリを開いたときに実残業・休出時間をワンタップ確定させるお疲れさまカード */}

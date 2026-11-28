@@ -140,49 +140,27 @@ export const StampDrawer: React.FC<StampDrawerProps> = ({
 
   if (!isOpen) {
     return (
-      <nav className="fixed bottom-0 inset-x-0 z-30 bg-white/95 backdrop-blur-md border-t border-[#FFE5EC] shadow-[0_-4px_20px_rgba(255,143,171,0.15)] pb-[env(safe-area-inset-bottom)]">
-        <div className="max-w-lg mx-auto px-2 py-1.5 grid grid-cols-5 gap-1">
+      <nav className="fixed bottom-2.5 inset-x-2.5 z-30 pb-[env(safe-area-inset-bottom)] pointer-events-none">
+        <div className="max-w-lg mx-auto px-2 py-1.5 rounded-[26px] pc-dock-pill grid grid-cols-5 gap-1.5 pointer-events-auto">
           <button
             type="button"
             onClick={() => onToggleOpen(true)}
-            className="flex flex-col items-center justify-center py-1.5 px-1 rounded-2xl bg-[#FFE5EC]/70 text-[#9E2A47] active:scale-95 transition-all"
+            className="flex flex-col items-center justify-center py-1.5 px-1 rounded-2xl pc-accent-soft active:scale-90 transition-all duration-150"
             title="シフトスタンプおよび残業・休日出勤の入力パネルを開きます"
           >
-            <Stamp className="w-5 h-5 text-[#FF8FAB]" />
+            <Stamp className="w-[19px] h-[19px]" style={{ color: 'var(--pc-accent)' }} />
             <span className="text-[10px] font-extrabold mt-0.5 leading-tight">
-              シフト・残業
-            </span>
-          </button>
-
-          <button
-            type="button"
-            onClick={onOpenDayDetail}
-            className="flex flex-col items-center justify-center py-1.5 px-1 rounded-2xl bg-gradient-to-tr from-[#FF8FAB] to-[#B388EB] text-white shadow-md active:scale-95 transition-all"
-          >
-            <CalendarPlus className="w-5 h-5" />
-            <span className="text-[10px] font-extrabold mt-0.5 leading-tight truncate max-w-full">
-              {formatSelectedDate(selectedDate)}詳細
-            </span>
-          </button>
-
-          <button
-            type="button"
-            onClick={onOpenImageOcrModal}
-            className="flex flex-col items-center justify-center py-1.5 px-1 rounded-2xl bg-[#E2F9FC]/80 text-[#136370] active:scale-95 transition-all"
-          >
-            <Camera className="w-5 h-5 text-[#56CFE1]" />
-            <span className="text-[10px] font-extrabold mt-0.5 leading-tight">
-              AIシフト読取
+              シフト
             </span>
           </button>
 
           <button
             type="button"
             onClick={onOpenTaskManager || onOpenWidgetModal}
-            className="flex flex-col items-center justify-center py-1.5 px-1 rounded-2xl bg-[#E6F7EF]/90 text-[#1E6645] active:scale-95 transition-all"
+            className="flex flex-col items-center justify-center py-1.5 px-1 rounded-2xl hover:bg-stone-100/80 text-stone-600 active:scale-90 transition-all duration-150"
             title="タスク専用カレンダー ＆ Googleタスク連携を開く"
           >
-            <CheckSquare className="w-5 h-5 text-[#52B788]" />
+            <CheckSquare className="w-[19px] h-[19px] text-[#52B788]" />
             <span className="text-[10px] font-extrabold mt-0.5 leading-tight">
               タスク
             </span>
@@ -190,19 +168,43 @@ export const StampDrawer: React.FC<StampDrawerProps> = ({
 
           <button
             type="button"
+            onClick={onOpenDayDetail}
+            className="flex flex-col items-center justify-center py-1.5 px-1 rounded-2xl pc-accent-grad text-white shadow-md -mt-1.5 mb-0.5 active:scale-90 transition-all duration-150"
+            title={`${formatSelectedDate(selectedDate)}の予定・詳細を開く`}
+          >
+            <CalendarPlus className="w-5 h-5" />
+            <span className="text-[10px] font-black mt-0.5 leading-tight truncate max-w-full">
+              {formatSelectedDate(selectedDate)}
+            </span>
+          </button>
+
+          <button
+            type="button"
             onClick={onOpenShoppingList}
-            className="relative flex flex-col items-center justify-center py-1.5 px-1 rounded-2xl bg-emerald-100/90 text-emerald-800 active:scale-95 transition-all"
+            className="relative flex flex-col items-center justify-center py-1.5 px-1 rounded-2xl hover:bg-emerald-50/80 text-emerald-700 active:scale-90 transition-all duration-150"
             title="ふたりの買い物・ほしい物リストを開く"
           >
-            <ShoppingCart className="w-5 h-5 text-emerald-600" />
+            <ShoppingCart className="w-[19px] h-[19px] text-emerald-600" />
             <span className="text-[10px] font-extrabold mt-0.5 leading-tight">
               買い物
             </span>
             {shoppingUnboughtCount > 0 && (
-              <span className="absolute -top-1 right-1 px-1.5 py-0.2 rounded-full bg-emerald-600 text-white font-black text-[9px] shadow-2xs">
+              <span className="absolute top-0.5 right-1.5 min-w-[16px] h-4 px-1 rounded-full bg-emerald-500 text-white font-black text-[9px] flex items-center justify-center shadow-xs">
                 {shoppingUnboughtCount}
               </span>
             )}
+          </button>
+
+          <button
+            type="button"
+            onClick={onOpenImageOcrModal}
+            className="flex flex-col items-center justify-center py-1.5 px-1 rounded-2xl hover:bg-sky-50/80 text-sky-700 active:scale-90 transition-all duration-150"
+            title="AIシフト表読取を開く"
+          >
+            <Camera className="w-[19px] h-[19px] text-[#38B2AC]" />
+            <span className="text-[10px] font-extrabold mt-0.5 leading-tight">
+              AI読取
+            </span>
           </button>
         </div>
       </nav>
@@ -210,7 +212,7 @@ export const StampDrawer: React.FC<StampDrawerProps> = ({
   }
 
   return (
-    <div className="fixed bottom-0 inset-x-0 z-40 bg-white/95 backdrop-blur-md rounded-t-3xl shadow-2xl border-t-2 border-[#FF8FAB] pb-[env(safe-area-inset-bottom)] animate-pop">
+    <div className="fixed bottom-0 inset-x-0 z-40 pc-dock-pill rounded-t-[28px] border-t-2 pb-[env(safe-area-inset-bottom)] animate-sheet" style={{ borderTopColor: 'var(--pc-accent)' }}>
       <div className="max-w-xl mx-auto px-3 pt-2 pb-2.5 space-y-1.5">
         {/* 1. ドロワー上部：選択日表示（カレンダーの日付タップで自由移動）＆ 連続翌日移動ON/OFF ＆ シフト種類編集 */}
         <div className="flex flex-wrap items-center justify-between gap-1.5 border-b border-stone-100 pb-1.5">
