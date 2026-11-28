@@ -1027,23 +1027,27 @@ export const SettingsAndSyncModal: React.FC<SettingsAndSyncModalProps> = ({
               )}
 
               {/* 🔑 合言葉によるカレンダー共有ステータス */}
-              <div className="bg-white rounded-3xl p-4 border-2 border-[#BCEBF5] space-y-3 shadow-xs">
-                <div className="flex items-center justify-between gap-2">
-                  <div className="font-extrabold text-stone-800 text-sm flex items-center gap-1.5">
+              <details className="group bg-white rounded-3xl border-2 border-[#BCEBF5] shadow-xs overflow-hidden">
+                <summary className="list-none cursor-pointer px-4 py-3.5 flex items-center justify-between gap-2 select-none hover:bg-sky-50/40 transition-colors">
+                  <div className="font-extrabold text-stone-800 text-xs sm:text-sm flex items-center gap-1.5 min-w-0">
                     <span>🔑</span>
-                    <span>合言葉によるカレンダー共有</span>
+                    <span className="truncate">合言葉によるカレンダー共有</span>
                   </div>
-                  <span
-                    className={`px-2.5 py-0.5 rounded-full font-extrabold text-[10px] ${
-                      isShared
-                        ? 'bg-[#E6F7EF] text-[#1E6645]'
-                        : 'bg-amber-100 text-amber-800 animate-pulse'
-                    }`}
-                  >
-                    {isShared ? '✅ 認証済：共有中' : '⚠️ 未共有（まっさら状態）'}
-                  </span>
-                </div>
+                  <div className="flex items-center gap-1.5 shrink-0">
+                    <span
+                      className={`px-2 py-0.5 rounded-full font-extrabold text-[10px] ${
+                        isShared
+                          ? 'bg-[#E6F7EF] text-[#1E6645]'
+                          : 'bg-amber-100 text-amber-800 animate-pulse'
+                      }`}
+                    >
+                      {isShared ? '✅ 共有中' : '⚠️ 未共有'}
+                    </span>
+                    <ChevronDown className="w-4 h-4 text-stone-400 transition-transform group-open:rotate-180" />
+                  </div>
+                </summary>
 
+                <div className="px-4 pb-4 pt-1 border-t border-stone-100 space-y-3">
                 <p className="text-[11px] text-stone-600 leading-relaxed">
                   初めてURLを開いた端末はまっさらな状態で起動します。ふたりのカレンダーデータを共有するには、ふたりの合言葉を入力してください。
                 </p>
@@ -1095,20 +1099,25 @@ export const SettingsAndSyncModal: React.FC<SettingsAndSyncModalProps> = ({
                     </>
                   )}
                 </div>
-              </div>
+                </div>
+              </details>
 
               {/* 💑 設定不要！URLを送るだけの超かんたん夫婦共有 */}
-              <div className="bg-white rounded-3xl p-4 border-2 border-[#FF8FAB] space-y-3 shadow-xs">
-                <div className="flex items-center justify-between gap-2">
-                  <div className="font-extrabold text-stone-800 text-sm flex items-center gap-1.5">
+              <details className="group bg-white rounded-3xl border-2 border-[#FF8FAB] shadow-xs overflow-hidden">
+                <summary className="list-none cursor-pointer px-4 py-3.5 flex items-center justify-between gap-2 select-none hover:bg-rose-50/40 transition-colors">
+                  <div className="font-extrabold text-stone-800 text-xs sm:text-sm flex items-center gap-1.5 min-w-0">
                     <span>💑</span>
-                    <span>パートナーとの共有方法（1タップ招待）</span>
+                    <span className="truncate">パートナーとの共有方法（1タップ招待）</span>
                   </div>
-                  <span className="px-2.5 py-0.5 rounded-full bg-[#E6F7EF] text-[#1E6645] font-extrabold text-[10px]">
-                    ✅ 自動クラウド同期 ON
-                  </span>
-                </div>
+                  <div className="flex items-center gap-1.5 shrink-0">
+                    <span className="px-2 py-0.5 rounded-full bg-[#E6F7EF] text-[#1E6645] font-extrabold text-[10px]">
+                      ✅ 自動同期
+                    </span>
+                    <ChevronDown className="w-4 h-4 text-stone-400 transition-transform group-open:rotate-180" />
+                  </div>
+                </summary>
 
+                <div className="px-4 pb-4 pt-2 border-t border-stone-100 space-y-3">
                 {/* 🔓 パスワードロック不要のご案内 */}
                 <div className="p-3 rounded-2xl bg-[#EAF7FA] border border-[#BCEBF5] flex items-center gap-2.5 text-stone-700">
                   <span className="text-xl shrink-0">🔓</span>
@@ -1202,13 +1211,18 @@ export const SettingsAndSyncModal: React.FC<SettingsAndSyncModalProps> = ({
                     </button>
                   </div>
                 </div>
-              </div>
+                </div>
+              </details>
 
               {/* 🗑️ 既存のシフトデータ・予定データの削除（リセット） */}
-              <div className="bg-rose-50/70 rounded-2xl p-4 border border-rose-200 space-y-2.5">
-                <h3 className="text-sm font-extrabold text-rose-700">
-                  🗑️ 既存のシフトデータ・予定データの削除（リセット）
-                </h3>
+              <details className="group bg-rose-50/70 rounded-2xl border border-rose-200 overflow-hidden">
+                <summary className="list-none cursor-pointer px-4 py-3.5 flex items-center justify-between gap-2 select-none hover:bg-rose-100/50 transition-colors">
+                  <span className="text-xs sm:text-sm font-extrabold text-rose-700">
+                    🗑️ 既存のシフト・予定データの削除（リセット）
+                  </span>
+                  <ChevronDown className="w-4 h-4 text-rose-400 shrink-0 transition-transform group-open:rotate-180" />
+                </summary>
+                <div className="px-4 pb-4 pt-1 border-t border-rose-200/60 space-y-2.5">
                 <p className="text-stone-600 text-[11px]">
                   登録済みのシフトデータ（残業・休出・バイト含む）や予定・タスクデータを削除して白紙に戻せます（シフトスタンプの種類設定や項目設定は消えません）。
                 </p>
@@ -1258,7 +1272,8 @@ export const SettingsAndSyncModal: React.FC<SettingsAndSyncModalProps> = ({
                     🗑️ 予定＋シフトを両方すべて一括削除
                   </button>
                 </div>
-              </div>
+                </div>
+              </details>
 
               {/* 🔧 上級者向け詳細設定（通常は変更不要） */}
               <details className="bg-white rounded-2xl p-3.5 border border-stone-200/80">

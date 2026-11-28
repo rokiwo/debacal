@@ -95,7 +95,7 @@ export const PasscodeModal: React.FC<PasscodeModalProps> = ({
                 value={password}
                 disabled={loading}
                 onChange={(e) => setPassword(e.target.value)}
-                placeholder="例: futari2026 / 記念日など"
+                placeholder="パスワードを入力"
                 autoFocus
                 className="w-full px-4 py-3 pr-11 rounded-2xl border-2 border-stone-200 focus:border-[#FF8FAB] focus:outline-none text-stone-800 bg-[#FFFBF7] font-bold text-sm transition-colors disabled:opacity-60"
               />
