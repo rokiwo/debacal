@@ -678,8 +678,6 @@ export const TopHeader: React.FC<TopHeaderProps> = ({
           </div>
         )}
 
-        {/* 下段：カレンダー予定項目フィルタ（上段：メイン予定 / 下段：限定・項目編集・表示切替の2段構成でスマホ幅にスッキリ収納） */}
-        <div className="space-y-1">
           {/* 3段目：すべて / 二人予定 / ゆうと予定 / さや予定 */}
           <div className="flex items-center gap-1 overflow-x-auto no-scrollbar">
             <button
@@ -732,78 +730,6 @@ export const TopHeader: React.FC<TopHeaderProps> = ({
               );
             })}
           </div>
-
-          {/* 4段目：🔒操作者限定・項目編集（左） ＆ 時間・コンパクト表示（右） */}
-          <div className="flex items-center justify-between gap-1.5">
-            <div className="flex items-center gap-1 min-w-0">
-              {/* 🔒 操作者限定カレンダー切り替えボタン（操作者だけが登録確認できる特別な予定のみを表示） */}
-              <button
-                type="button"
-                onClick={() => onChangeFilter(filterCategory === 'private' ? 'all' : 'private')}
-                className={`px-2 sm:px-2.5 py-0.5 sm:py-1 rounded-full text-[10.5px] sm:text-[11px] font-black transition-all flex items-center gap-1 shrink-0 ${
-                  filterCategory === 'private'
-                    ? 'bg-purple-600 text-white shadow-xs scale-[1.03] ring-2 ring-purple-300'
-                    : 'bg-purple-50 hover:bg-purple-100/80 text-purple-800 border border-purple-200'
-                }`}
-                title={`${currentPartner.name}だけが確認できる特別なシークレット予定のみを表示`}
-              >
-                <span>🔒</span>
-                <span>{currentPartner.name}限定</span>
-              </button>
-
-              {/* カレンダー項目の追加・削除ボタン */}
-              <button
-                type="button"
-                onClick={onOpenCategoryManager}
-                className="px-2 py-0.5 sm:py-1 rounded-full bg-[#FFF0F5] hover:bg-[#FFE5EC] border border-[#FFC2D1] text-[#9E2A47] text-[10px] font-extrabold flex items-center gap-0.5 shrink-0"
-                title="カレンダーの予定項目を追加・削除する"
-              >
-                <Plus className="w-3 h-3" />
-                <span>項目編集</span>
-              </button>
-            </div>
-
-            {/* 右端：シフト時間表示トグル ＋ 全件展開 / コンパクト(3件まで)切替 */}
-            <div className="flex items-center gap-1 shrink-0">
-              <button
-                type="button"
-                onClick={onToggleShowShiftTime}
-                className={`px-2 py-0.5 sm:py-1 rounded-full text-[10px] font-bold border flex items-center gap-0.5 ${
-                  showShiftTimeInCell
-                    ? 'bg-[#E2F9FC] border-[#56CFE1] text-[#136370]'
-                    : 'bg-white border-stone-200 text-stone-500'
-                }`}
-                title="シフト枠に開始時間を表示"
-              >
-                <Clock className="w-3 h-3" />
-                <span>時間</span>
-              </button>
-
-              <button
-                type="button"
-                onClick={onToggleExpandedView}
-                className={`px-2 sm:px-2.5 py-0.5 sm:py-1 rounded-full text-[10px] sm:text-[11px] font-extrabold border flex items-center gap-1 ${
-                  isExpandedView
-                    ? 'bg-[#FFE5EC] border-[#FF8FAB] text-[#9E2A47]'
-                    : 'bg-white border-stone-200 text-stone-700'
-                }`}
-                title="コンパクト時は1日3件まで表示し、全件展開時はすべて表示します"
-              >
-                {isExpandedView ? (
-                  <>
-                    <Maximize2 className="w-3 h-3" />
-                    <span>全件表示</span>
-                  </>
-                ) : (
-                  <>
-                    <Minimize2 className="w-3 h-3" />
-                    <span>コンパクト(3件)</span>
-                  </>
-                )}
-              </button>
-            </div>
-          </div>
-        </div>
       </div>
     </header>
   );
