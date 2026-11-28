@@ -5,6 +5,7 @@ import {
   CalendarDataStore,
   CoupleMetadata,
   PartnerId,
+  ScheduleEvent,
   ShiftEntry,
   StampPreset,
 } from '../types/calendar';
@@ -132,190 +133,26 @@ export const LEGACY_DEFAULT_STAMP_IDS = new Set([
   'shift_paid',
   'shift_ake',
   'shift_remote',
+  // 🐻 ゆうと（partnerA）側の旧デフォルト勤務簡単入力リストID（ユーザー要望により完全削除）
+  'shift_a_day',
+  'shift_a_late_a',
+  'shift_a_late_b',
+  'shift_a_early_a',
+  'shift_a_early_b',
+  'shift_a_2early',
+  'shift_a_night',
+  'shift_a_2night',
+  'shift_a_ake',
+  'shift_a_semi_early',
+  'shift_a_semi_late',
+  'shift_a_off',
+  'shift_a_paid',
 ]);
 
 // デフォルトのシフトスタンププリセット
-// 🐻 夫（partnerA）：ご指定の12種類の勤務リストを初期登録済み
-// 🐰 妻（partnerB）：ご要望により初期状態は空（[]）に設定（あとから自由に追加可能）
+// 🐻 ゆうと（partnerA）：ご要望により初期状態は空（[]）に設定
+// 🐰 さや（partnerB）：専用シフト勤務プリセットを維持
 export const DEFAULT_STAMP_PRESETS: StampPreset[] = [
-  {
-    id: 'shift_a_day',
-    partnerId: 'partnerA',
-    label: '日勤',
-    shortLabel: '日勤',
-    type: 'shift',
-    color: '#E2F9FC',
-    textColor: '#126875',
-    startTime: '09:00',
-    endTime: '18:05',
-    icon: '☀️',
-    isHoliday: false,
-    order: 1,
-  },
-  {
-    id: 'shift_a_late_a',
-    partnerId: 'partnerA',
-    label: '遅A',
-    shortLabel: '遅A',
-    type: 'shift',
-    color: '#FFF3D6',
-    textColor: '#996300',
-    startTime: '10:50',
-    endTime: '20:05',
-    icon: '🌆',
-    isHoliday: false,
-    order: 2,
-  },
-  {
-    id: 'shift_a_late_b',
-    partnerId: 'partnerA',
-    label: '遅B',
-    shortLabel: '遅B',
-    type: 'shift',
-    color: '#FFECE5',
-    textColor: '#9C3D1C',
-    startTime: '10:50',
-    endTime: '20:05',
-    icon: '🌇',
-    isHoliday: false,
-    order: 3,
-  },
-  {
-    id: 'shift_a_early_a',
-    partnerId: 'partnerA',
-    label: '早A',
-    shortLabel: '早A',
-    type: 'shift',
-    color: '#FFF6D6',
-    textColor: '#8A5A00',
-    startTime: '07:20',
-    endTime: '16:35',
-    icon: '🌅',
-    isHoliday: false,
-    order: 4,
-  },
-  {
-    id: 'shift_a_early_b',
-    partnerId: 'partnerA',
-    label: '早B',
-    shortLabel: '早B',
-    type: 'shift',
-    color: '#FEF3C7',
-    textColor: '#92400E',
-    startTime: '07:20',
-    endTime: '16:35',
-    icon: '🌄',
-    isHoliday: false,
-    order: 5,
-  },
-  {
-    id: 'shift_a_2early',
-    partnerId: 'partnerA',
-    label: '２早',
-    shortLabel: '２早',
-    type: 'shift',
-    color: '#D8F8EE',
-    textColor: '#0F6E56',
-    startTime: '07:20',
-    endTime: '16:35',
-    icon: '🌅',
-    isHoliday: false,
-    order: 6,
-  },
-  {
-    id: 'shift_a_night',
-    partnerId: 'partnerA',
-    label: '夜勤',
-    shortLabel: '夜勤',
-    type: 'shift',
-    color: '#E8E5FF',
-    textColor: '#483D8B',
-    startTime: '16:45',
-    endTime: '23:59',
-    icon: '🌙',
-    isHoliday: false,
-    order: 7,
-  },
-  {
-    id: 'shift_a_2night',
-    partnerId: 'partnerA',
-    label: '２夜',
-    shortLabel: '２夜',
-    type: 'shift',
-    color: '#F3EAFF',
-    textColor: '#59318F',
-    startTime: '16:45',
-    endTime: '23:59',
-    icon: '🌌',
-    isHoliday: false,
-    order: 8,
-  },
-  {
-    id: 'shift_a_ake',
-    partnerId: 'partnerA',
-    label: '明け',
-    shortLabel: '明け',
-    type: 'shift',
-    color: '#E0E7FF',
-    textColor: '#3730A3',
-    startTime: '00:00',
-    endTime: '09:45',
-    icon: '🍵',
-    isHoliday: false,
-    order: 9,
-  },
-  {
-    id: 'shift_a_semi_early',
-    partnerId: 'partnerA',
-    label: '準早',
-    shortLabel: '準早',
-    type: 'shift',
-    color: '#E6F7EF',
-    textColor: '#1E6645',
-    startTime: '07:50',
-    endTime: '17:05',
-    icon: '🌤️',
-    isHoliday: false,
-    order: 10,
-  },
-  {
-    id: 'shift_a_semi_late',
-    partnerId: 'partnerA',
-    label: '準遅',
-    shortLabel: '準遅',
-    type: 'shift',
-    color: '#EDE9FE',
-    textColor: '#6D28D9',
-    startTime: '09:50',
-    endTime: '19:05',
-    icon: '🌥️',
-    isHoliday: false,
-    order: 11,
-  },
-  {
-    id: 'shift_a_off',
-    partnerId: 'partnerA',
-    label: '休み',
-    shortLabel: '休み',
-    type: 'shift',
-    color: '#FFE5EC',
-    textColor: '#D63864',
-    icon: '🏠',
-    isHoliday: true,
-    order: 12,
-  },
-  {
-    id: 'shift_a_paid',
-    partnerId: 'partnerA',
-    label: '年休',
-    shortLabel: '年休',
-    type: 'shift',
-    color: '#D8F3DC',
-    textColor: '#1B5E3A',
-    icon: '🌴',
-    isHoliday: true,
-    order: 13,
-  },
   // 🐰 さや（partnerB）専用シフト勤務プリセット（10種類＋休み・有休）
   {
     id: 'shift_b_night',
@@ -586,7 +423,7 @@ export const EVENT_PATTERN_CATEGORIES: EventPatternCategory[] = [
       '🏠', '🏡', '🛒', '📦', '🗑️', '🧹', '🧺', '🧼', '🧽', '🍚',
       '🍳', '🍱', '🏦', '💰', '💳', '🔧', '🔨', '📮', '💡', '🛋️',
       '🪴', '🌿', '🚿', '🛁', '🔑', '🚗', '⛽', '💴', '🧾', '📱',
-      '💻', '🔌', '📦', '⏰', '🛏️', '✨',
+      '💻', '🔌', '⏰', '🛏️', '✨',
     ],
     items: [],
   },
@@ -713,8 +550,6 @@ export function getJapaneseHoliday(dateStr: string): string | null {
 }
 
 export function createDefaultMetadata(): CoupleMetadata {
-  const now = new Date();
-  const twoHoursAgo = new Date(now.getTime() - 2 * 60 * 60 * 1000).toISOString();
   return {
     partners: {
       partnerA: {
@@ -722,18 +557,18 @@ export function createDefaultMetadata(): CoupleMetadata {
         avatar: '🐻',
         themeColor: '#56CFE1',
         bgColor: '#E2F9FC',
-        lastSeenAt: now.toISOString(),
+        lastSeenAt: '',
       },
       partnerB: {
         name: 'さや',
         avatar: '🐰',
         themeColor: '#B388EB',
         bgColor: '#F3EAFF',
-        lastSeenAt: twoHoursAgo,
+        lastSeenAt: '',
       },
     },
     lastSyncedAt: '',
-    updatedAt: now.toISOString(),
+    updatedAt: '',
   };
 }
 
@@ -771,55 +606,53 @@ export const UPLOADED_2026_11_NURSECAL_LABELS: Record<number, string> = {
   30: '休み',
 };
 
-// 2026年11月の30日分のシフトデータを生成（夫のデフォルト勤務表として初期反映＆ワンタップ復元可能）
+// 2026年11月の30日分のシフトデータを生成（ユーザー要望によりゆうと側の初期シフトは空に）
 export function createUploaded2026NovShifts(
-  partnerId: PartnerId = 'partnerA',
-  stamps: StampPreset[] = DEFAULT_STAMP_PRESETS
+  _partnerId: PartnerId = 'partnerA',
+  _stamps: StampPreset[] = DEFAULT_STAMP_PRESETS
 ): Record<string, ShiftEntry> {
-  const result: Record<string, ShiftEntry> = {};
-  const partnerStamps = getPartnerShiftStamps(stamps, partnerId);
-  const pool = partnerStamps.length > 0 ? partnerStamps : DEFAULT_STAMP_PRESETS;
-  const nowIso = '2026-11-04T00:00:00.000Z';
-
-  for (let day = 1; day <= 30; day++) {
-    const label = UPLOADED_2026_11_NURSECAL_LABELS[day];
-    if (!label) continue;
-    const stamp =
-      pool.find((s) => s.label === label || s.shortLabel === label) ||
-      DEFAULT_STAMP_PRESETS.find((s) => s.label === label || s.shortLabel === label);
-    if (!stamp) continue;
-    const dateStr = `2026-11-${String(day).padStart(2, '0')}`;
-    result[`${dateStr}_${partnerId}`] = {
-      id: `shift_${dateStr}_${partnerId}`,
-      date: dateStr,
-      partnerId,
-      stampId: stamp.id,
-      customLabel: stamp.shortLabel,
-      startTime: stamp.startTime,
-      endTime: stamp.endTime,
-      createdBy: partnerId,
-      createdAt: nowIso,
-      updatedAt: nowIso,
-    };
-  }
-  return result;
+  return {};
 }
 
-// 初期ストアを作成（初期登録されていたサンプル予定はすべて削除し、2026年11月ナスカレ勤務表を初期セット）
+// 初期ストアを作成（初期登録されていたサンプル予定やゆうと側の初期勤務表は空にセット）
 export function createInitialDataStore(): CalendarDataStore {
-  const now = new Date();
   const metadata = createDefaultMetadata();
 
   return {
     version: 1,
     metadata,
     categories: DEFAULT_CATEGORIES,
+    categoriesUpdatedAt: '',
     stamps: DEFAULT_STAMP_PRESETS,
-    shifts: createUploaded2026NovShifts('partnerA', DEFAULT_STAMP_PRESETS),
+    stampsUpdatedAt: '',
+    shifts: {},
     events: {},
     daySupports: {},
-    updatedAt: now.toISOString(),
+    updatedAt: '',
   };
+}
+
+// ==========================================
+// 📅 ローカルタイム基準の日付ヘルパー（JST 0時〜9時のUTCズレ防止）
+// ==========================================
+
+export function getLocalTodayStr(baseDate: Date = new Date()): string {
+  const y = baseDate.getFullYear();
+  const m = String(baseDate.getMonth() + 1).padStart(2, '0');
+  const d = String(baseDate.getDate()).padStart(2, '0');
+  return `${y}-${m}-${d}`;
+}
+
+export function getLocalDateStrOffset(
+  deltaDays: number,
+  baseDate: Date = new Date()
+): string {
+  const dt = new Date(
+    baseDate.getFullYear(),
+    baseDate.getMonth(),
+    baseDate.getDate() + deltaDays
+  );
+  return getLocalTodayStr(dt);
 }
 
 // ==========================================
@@ -831,10 +664,14 @@ export function createInitialDataStore(): CalendarDataStore {
  */
 export function getShiftOvertimeMinutes(shift?: ShiftEntry): number {
   if (!shift) return 0;
-  if (typeof shift.overtimeMinutes === 'number') {
+  if (typeof shift.overtimeMinutes === 'number' && Number.isFinite(shift.overtimeMinutes)) {
     return Math.max(0, Math.round(shift.overtimeMinutes));
   }
-  if (typeof shift.overtimeHours === 'number' && shift.overtimeHours > 0) {
+  if (
+    typeof shift.overtimeHours === 'number' &&
+    Number.isFinite(shift.overtimeHours) &&
+    shift.overtimeHours > 0
+  ) {
     return Math.max(0, Math.round(shift.overtimeHours * 60));
   }
   return 0;
@@ -845,13 +682,82 @@ export function getShiftOvertimeMinutes(shift?: ShiftEntry): number {
  */
 export function getShiftHolidayWorkMinutes(shift?: ShiftEntry): number {
   if (!shift) return 0;
-  if (typeof shift.holidayWorkMinutes === 'number') {
+  if (typeof shift.holidayWorkMinutes === 'number' && Number.isFinite(shift.holidayWorkMinutes)) {
     return Math.max(0, Math.round(shift.holidayWorkMinutes));
   }
-  if (typeof shift.holidayWorkHours === 'number' && shift.holidayWorkHours > 0) {
+  if (
+    typeof shift.holidayWorkHours === 'number' &&
+    Number.isFinite(shift.holidayWorkHours) &&
+    shift.holidayWorkHours > 0
+  ) {
     return Math.max(0, Math.round(shift.holidayWorkHours * 60));
   }
   return 0;
+}
+
+/**
+ * 残業が「仮予定（未確定）」かどうか
+ */
+export function isShiftTentativeOvertime(shift?: ShiftEntry): boolean {
+  return Boolean(
+    shift &&
+      !shift.deletedAt &&
+      getShiftOvertimeMinutes(shift) > 0 &&
+      (shift.isTentativeOvertime || shift.overtimeStatus === 'tentative')
+  );
+}
+
+/**
+ * 休日出勤が「仮予定（未確定）」かどうか
+ */
+export function isShiftTentativeHolidayWork(shift?: ShiftEntry): boolean {
+  return Boolean(
+    shift &&
+      !shift.deletedAt &&
+      getShiftHolidayWorkMinutes(shift) > 0 &&
+      (shift.isTentativeHolidayWork || shift.holidayWorkStatus === 'tentative')
+  );
+}
+
+export function isShiftOvertimeTentative(shift?: ShiftEntry): boolean {
+  return isShiftTentativeOvertime(shift);
+}
+
+export function isShiftHolidayWorkTentative(shift?: ShiftEntry): boolean {
+  return isShiftTentativeHolidayWork(shift);
+}
+
+/**
+ * 残業または休日出勤に仮予定（未確定）が含まれるかどうか
+ */
+export function isShiftExtraTentative(shift?: ShiftEntry): boolean {
+  return isShiftTentativeOvertime(shift) || isShiftTentativeHolidayWork(shift);
+}
+
+/**
+ * そのシフトが「ふたり休日一致」対象の休日かどうかを厳密判定
+ * - 休日出勤・半休・休出ラベルは除外
+ */
+export function isShiftConsideredHoliday(
+  shift?: ShiftEntry,
+  stamp?: StampPreset
+): boolean {
+  if (
+    !shift ||
+    shift.deletedAt ||
+    shift.isHolidayWork ||
+    shift.stampId === 'shift_hol_work' ||
+    getShiftHolidayWorkMinutes(shift) > 0
+  ) {
+    return false;
+  }
+  if (stamp?.isHoliday === true) return true;
+  if (stamp?.isHoliday === false) return false;
+  const label = shift.customLabel || stamp?.label || '';
+  if (!label || /半休|休出|休日出勤/.test(label)) return false;
+  return /^(休|休み|公休|有休|有給|特休|夏休|冬休|振休|代休)$|休み|有休|公休|夏休|冬休/.test(
+    label
+  );
 }
 
 /**
@@ -922,5 +828,69 @@ export function calculateMinutesBetween(startTime: string, endTime: string): num
 
   return Math.max(0, endTotal - startTotal);
 }
+
+/**
+ * タスク（isTask === true）は常に個人のカレンダー（相手には見えない専用予定）として扱う。
+ * 通常の予定は privateFor が設定されている場合のみ個人限定とする。
+ */
+export function getEffectivePrivateFor(ev: ScheduleEvent): PartnerId | undefined {
+  if (ev.privateFor) return ev.privateFor;
+  if (ev.isShoppingItem) return undefined;
+  if (ev.isTask) {
+    if (ev.categoryId === 'partnerA' || ev.notifyTarget === 'partnerA') return 'partnerA';
+    if (ev.categoryId === 'partnerB' || ev.notifyTarget === 'partnerB') return 'partnerB';
+    return ev.createdBy || 'partnerA';
+  }
+  return undefined;
+}
+
+export function isEventVisibleToPartner(ev: ScheduleEvent, activePartner: PartnerId): boolean {
+  const priv = getEffectivePrivateFor(ev);
+  return !priv || priv === activePartner;
+}
+
+/**
+ * 未完了の「🛒買い物タスク」で日付が今日より前（または未設定）のものを自動的に今日（todayStr）へ繰り越す。
+ * - 未来の買う日が指定されている買い物タスク（ev.date > todayStr）はその指定日のまま維持する。
+ * - その日にクリアできなかった買い物タスクは翌日以降アプリを開いた時点で自動的に今日へ移動する。
+ */
+export function rolloverUnfinishedShoppingTasks(
+  store: CalendarDataStore,
+  todayStr = getLocalTodayStr()
+): { nextStore: CalendarDataStore; rolledCount: number } {
+  let rolledCount = 0;
+  const nowIso = new Date().toISOString();
+  const nextEvents: Record<string, ScheduleEvent> = { ...(store.events || {}) };
+
+  for (const [id, ev] of Object.entries(nextEvents)) {
+    if (!ev || ev.deletedAt || !ev.isShoppingItem || ev.isCompleted) continue;
+    if (!ev.date || ev.date < todayStr) {
+      nextEvents[id] = {
+        ...ev,
+        isTask: true,
+        isShoppingItem: true,
+        categoryId: 'shared',
+        privateFor: undefined,
+        date: todayStr,
+        updatedAt: nowIso,
+      };
+      rolledCount++;
+    }
+  }
+
+  if (rolledCount === 0) {
+    return { nextStore: store, rolledCount: 0 };
+  }
+
+  return {
+    nextStore: {
+      ...store,
+      events: nextEvents,
+      updatedAt: nowIso,
+    },
+    rolledCount,
+  };
+}
+
 
 

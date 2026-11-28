@@ -3,6 +3,7 @@ import {
   CalendarDataStore,
   CloudSyncConfig,
   FilterCategoryId,
+  GoogleCalendarSyncConfig,
   PartnerId,
   ScheduleEvent,
   ShiftEntry,
@@ -10,18 +11,29 @@ import {
   WelcomeImageConfig,
 } from './types/calendar';
 import {
+  loadGoogleCalendarSyncConfig,
+  saveGoogleCalendarSyncConfig,
+  syncWithGoogleCalendar,
+} from './utils/googleCalendar';
+import {
   createInitialDataStore,
   createUploaded2026NovShifts,
   DEFAULT_CATEGORIES,
   DEFAULT_STAMP_PRESETS,
   SAYA_DEFAULT_STAMPS,
   formatMinutesToJa,
+  getLocalTodayStr,
   getShiftHolidayWorkMinutes,
   getShiftOvertimeMinutes,
+  getEffectivePrivateFor,
+  isEventVisibleToPartner,
+  isShiftConsideredHoliday,
   LEGACY_DEFAULT_STAMP_IDS,
+  rolloverUnfinishedShoppingTasks,
 } from './utils/presets';
 import { hashPasscode } from './utils/crypto';
 import {
+  buildRestoredStoreFromBackup,
   getActivePartnerId,
   getSavedPassHash,
   loadLocalStore,
@@ -29,6 +41,7 @@ import {
   mergeCalendarStores,
   saveDedicatedWelcomePhoto,
   loadDedicatedWelcomePhoto,
+  saveLocalBackupSnapshot,
   saveLocalStore,
   saveSyncConfig,
   setActivePartnerId,
@@ -52,6 +65,7 @@ import { WidgetCompactView, WidgetGuideModal } from './components/WidgetModalAnd
 import { CategoryManagerModal } from './components/CategoryManagerModal';
 import { ExportPartnerMode, ShiftExportModal } from './components/ShiftExportModal';
 import { TaskManagerModal } from './components/TaskManagerModal';
+import { ShoppingListModal } from './components/ShoppingListModal';
 import { WelcomeImageModal } from './components/WelcomeImageModal';
 import { SharedKeywordModal } from './components/SharedKeywordModal';
 import { PartnerEventsModal } from './components/PartnerEventsModal';
@@ -75,19 +89,35 @@ export const App: React.FC = () => {
     '0'
   )}-${String(now.getDate()).padStart(2, '0')}`;
 
-  const [store, setStore] = useState<CalendarDataStore>(() => createInitialDataStore());
+  const [store, setStoreState] = useState<CalendarDataStore>(() => createInitialDataStore());
+  const latestStoreRef = useRef<CalendarDataStore>(store);
+  const setStore = useCallback((next: CalendarDataStore) => {
+    latestStoreRef.current = next;
+    setStoreState(next);
+  }, []);
   const [isLoaded, setIsLoaded] = useState(false);
 
   // デフォルトで「📅月間カレンダー」画面で起動（ウィジェットはヘッダーの「🏠ウィジェット」ボタンから閲覧可能）
   const [isWidgetMode, setIsWidgetMode] = useState<boolean>(() => {
     const params = new URLSearchParams(window.location.search);
-    return params.get('view') === 'widget';
+    return params.get('view') === 'widget' || params.get('widget') === '1';
   });
 
   // 表示中の年月・選択日
   const [year, setYear] = useState(now.getFullYear());
   const [month, setMonth] = useState(now.getMonth() + 1);
-  const [selectedDate, setSelectedDate] = useState(initialDateStr);
+  const yearMonthRef = useRef<{ year: number; month: number }>({
+    year: now.getFullYear(),
+    month: now.getMonth() + 1,
+  });
+  yearMonthRef.current = { year, month };
+  const [selectedDate, setSelectedDateState] = useState(initialDateStr);
+  const selectedDateRef = useRef<string>(initialDateStr);
+  const setSelectedDate = useCallback((next: string | ((prev: string) => string)) => {
+    const resolved = typeof next === 'function' ? next(selectedDateRef.current) : next;
+    selectedDateRef.current = resolved;
+    setSelectedDateState(resolved);
+  }, []);
 
   // 操作中のパートナー（夫 / 妻）
   const [activePartner, setActivePartner] = useState<PartnerId>(() => getActivePartnerId());
@@ -104,7 +134,7 @@ export const App: React.FC = () => {
     getActivePartnerId() === 'partnerB' ? 'partnerB_shift' : 'partnerA_shift'
   );
   const [selectedStampId, setSelectedStampId] = useState<string | null>(() =>
-    getActivePartnerId() === 'partnerB' ? 'shift_b_day' : 'shift_a_day'
+    getActivePartnerId() === 'partnerB' ? 'shift_b_day' : null
   );
 
   // 各種モーダル開閉状態
@@ -120,6 +150,7 @@ export const App: React.FC = () => {
   const [shiftExportOpen, setShiftExportOpen] = useState<boolean>(false);
   const [shiftExportMode, setShiftExportMode] = useState<ExportPartnerMode>('partnerA');
   const [taskManagerOpen, setTaskManagerOpen] = useState<boolean>(false);
+  const [shoppingListOpen, setShoppingListOpen] = useState<boolean>(false);
   const [welcomeModalOpen, setWelcomeModalOpen] = useState<boolean>(false);
   const [welcomePreviewConfig, setWelcomePreviewConfig] = useState<WelcomeImageConfig | null>(null);
   const [partnerEventsModalOpen, setPartnerEventsModalOpen] = useState<boolean>(false);
@@ -130,7 +161,21 @@ export const App: React.FC = () => {
   const [savedPassHash, setSavedPassHashState] = useState<string | null>(null);
   const [sessionPassword, setSessionPassword] = useState<string>('');
   const [syncConfig, setSyncConfig] = useState<CloudSyncConfig>(() => loadSyncConfig());
+  const [gcalSyncConfig, setGcalSyncConfig] = useState<GoogleCalendarSyncConfig>(() =>
+    loadGoogleCalendarSyncConfig()
+  );
   const [isSyncing, setIsSyncing] = useState<boolean>(false);
+  const activeSyncCountRef = useRef<number>(0);
+  const beginSync = useCallback(() => {
+    activeSyncCountRef.current += 1;
+    setIsSyncing(true);
+  }, []);
+  const endSync = useCallback(() => {
+    activeSyncCountRef.current = Math.max(0, activeSyncCountRef.current - 1);
+    if (activeSyncCountRef.current === 0) {
+      setIsSyncing(false);
+    }
+  }, []);
 
   // トースト通知メッセージ
   const [toastText, setToastText] = useState<string | null>(null);
@@ -155,13 +200,14 @@ export const App: React.FC = () => {
   const widgetGuideOpenRef = useRef(widgetGuideOpen);
   const shiftExportOpenRef = useRef(shiftExportOpen);
   const taskManagerOpenRef = useRef(taskManagerOpen);
+  const shoppingListOpenRef = useRef(shoppingListOpen);
   const welcomeModalOpenRef = useRef(welcomeModalOpen);
   const sharedKeywordModalOpenRef = useRef(sharedKeywordModalOpen);
   const partnerEventsModalOpenRef = useRef(partnerEventsModalOpen);
   const stampDrawerOpenRef = useRef(stampDrawerOpen);
   const isWidgetModeRef = useRef(isWidgetMode);
   const lastBackPressTimeRef = useRef<number>(0);
-  const isInternalBackRef = useRef<boolean>(false);
+  const pendingInternalBackCountRef = useRef<number>(0);
 
   useEffect(() => { dayDetailOpenRef.current = dayDetailOpen; }, [dayDetailOpen]);
   useEffect(() => { settingsOpenRef.current = settingsOpen; }, [settingsOpen]);
@@ -172,6 +218,7 @@ export const App: React.FC = () => {
   useEffect(() => { widgetGuideOpenRef.current = widgetGuideOpen; }, [widgetGuideOpen]);
   useEffect(() => { shiftExportOpenRef.current = shiftExportOpen; }, [shiftExportOpen]);
   useEffect(() => { taskManagerOpenRef.current = taskManagerOpen; }, [taskManagerOpen]);
+  useEffect(() => { shoppingListOpenRef.current = shoppingListOpen; }, [shoppingListOpen]);
   useEffect(() => { welcomeModalOpenRef.current = welcomeModalOpen; }, [welcomeModalOpen]);
   useEffect(() => { sharedKeywordModalOpenRef.current = sharedKeywordModalOpen; }, [sharedKeywordModalOpen]);
   useEffect(() => { partnerEventsModalOpenRef.current = partnerEventsModalOpen; }, [partnerEventsModalOpen]);
@@ -187,12 +234,21 @@ export const App: React.FC = () => {
     }
   }, []);
 
+  // 現在のモーダルから別のモーダルへ遷移する際に履歴を置き換える
+  const replaceNavLayer = useCallback((layerName: string) => {
+    try {
+      window.history.replaceState({ futarical_layer: layerName, time: Date.now() }, '');
+    } catch {
+      // ignore
+    }
+  }, []);
+
   // UI上の「閉じる / ✕」ボタンを押した時のクローズ処理（履歴スタックも正常に巻き戻す）
   const closeNavLayer = useCallback((closeAction: () => void) => {
     closeAction();
     try {
       if (window.history.state && window.history.state.futarical_layer) {
-        isInternalBackRef.current = true;
+        pendingInternalBackCountRef.current += 1;
         window.history.back();
       }
     } catch {
@@ -271,6 +327,11 @@ export const App: React.FC = () => {
     pushNavLayer('taskManager');
   }, [pushNavLayer]);
 
+  const openShoppingListModal = useCallback(() => {
+    setShoppingListOpen(true);
+    pushNavLayer('shoppingList');
+  }, [pushNavLayer]);
+
   const openWelcomeModal = useCallback(() => {
     setWelcomePreviewConfig(null);
     setWelcomeModalOpen(true);
@@ -303,39 +364,63 @@ export const App: React.FC = () => {
 
     const handlePopState = () => {
       // 内部の✕ボタン等でhistory.back()が呼ばれた場合はhandlePopStateの処理をスキップ
-      if (isInternalBackRef.current) {
-        isInternalBackRef.current = false;
+      if (pendingInternalBackCountRef.current > 0) {
+        pendingInternalBackCountRef.current -= 1;
         return;
       }
 
-      // 1. もしモーダルが開いていればモーダルを閉じる
-      if (
-        dayDetailOpenRef.current ||
-        settingsOpenRef.current ||
-        shiftManagerOpenRef.current ||
-        categoryManagerOpenRef.current ||
-        imageOcrOpenRef.current ||
-        voiceModalOpenRef.current ||
-        widgetGuideOpenRef.current ||
-        shiftExportOpenRef.current ||
-        taskManagerOpenRef.current ||
-        welcomeModalOpenRef.current ||
-        sharedKeywordModalOpenRef.current ||
-        partnerEventsModalOpenRef.current
-      ) {
-        setDayDetailOpen(false);
-        setOpenEventFormDirectly(false);
-        setSettingsOpen(false);
-        setShiftManagerOpen(false);
-        setCategoryManagerOpen(false);
-        setImageOcrOpen(false);
-        setVoiceModalOpen(false);
-        setWidgetGuideOpen(false);
-        setShiftExportOpen(false);
-        setTaskManagerOpen(false);
+      // 1. 最前面のモーダルを1つだけ閉じる
+      if (sharedKeywordModalOpenRef.current) {
+        setSharedKeywordModalOpen(false);
+        return;
+      }
+      if (welcomeModalOpenRef.current) {
         setWelcomeModalOpen(false);
         setWelcomePreviewConfig(null);
-        setSharedKeywordModalOpen(false);
+        return;
+      }
+      if (voiceModalOpenRef.current) {
+        setVoiceModalOpen(false);
+        return;
+      }
+      if (shiftManagerOpenRef.current) {
+        setShiftManagerOpen(false);
+        return;
+      }
+      if (categoryManagerOpenRef.current) {
+        setCategoryManagerOpen(false);
+        return;
+      }
+      if (imageOcrOpenRef.current) {
+        setImageOcrOpen(false);
+        return;
+      }
+      if (widgetGuideOpenRef.current) {
+        setWidgetGuideOpen(false);
+        return;
+      }
+      if (shiftExportOpenRef.current) {
+        setShiftExportOpen(false);
+        return;
+      }
+      if (taskManagerOpenRef.current) {
+        setTaskManagerOpen(false);
+        return;
+      }
+      if (shoppingListOpenRef.current) {
+        setShoppingListOpen(false);
+        return;
+      }
+      if (settingsOpenRef.current) {
+        setSettingsOpen(false);
+        return;
+      }
+      if (dayDetailOpenRef.current) {
+        setDayDetailOpen(false);
+        setOpenEventFormDirectly(false);
+        return;
+      }
+      if (partnerEventsModalOpenRef.current) {
         setPartnerEventsModalOpen(false);
         return;
       }
@@ -428,6 +513,12 @@ export const App: React.FC = () => {
       const shouldApplySayaPresets =
         localStorage.getItem(SAYA_10_SHIFTS_FLAG) !== '1';
 
+      // ご要望：「ゆうと側の勤務表だけ全部消す＆ゆうと側の勤務簡単入力リストも消す（さや側は触らない）」を自動適用
+      const CLEAR_YUUTO_SHIFTS_AND_STAMPS_FLAG =
+        'paircal_clear_yuuto_shifts_and_stamps_20261115_v1';
+      const shouldClearYuutoShiftsAndStamps =
+        localStorage.getItem(CLEAR_YUUTO_SHIFTS_AND_STAMPS_FLAG) !== '1';
+
       const cleanedLoadedStamps = (loaded.stamps || [])
         .filter((s) => s.type === 'shift' && !LEGACY_DEFAULT_STAMP_IDS.has(s.id))
         .map((s) => ({ ...s, partnerId: s.partnerId || 'partnerA' }));
@@ -437,6 +528,11 @@ export const App: React.FC = () => {
         cleanedLoadedStamps.length > 0
           ? cleanedLoadedStamps
           : [...DEFAULT_STAMP_PRESETS];
+
+      if (shouldClearYuutoShiftsAndStamps) {
+        // ゆうと側（partnerA）の勤務簡単入力リストのみ削除し、さや側（partnerB）はそのまま保持
+        nextStamps = nextStamps.filter((s) => s.partnerId === 'partnerB');
+      }
 
       let nextMetadata = loaded.metadata;
       if (shouldApplySayaPresets && !nextStamps.some((s) => s.partnerId === 'partnerB')) {
@@ -501,7 +597,7 @@ export const App: React.FC = () => {
       // 過去の二重登録バグの修復 ＆ 未来日の残業・休日出勤をすべて固定で仮予定に補正
       let shiftsRepaired = false;
       const nextShifts = { ...nextShiftsRaw };
-      const todayStr = new Date().toISOString().split('T')[0];
+      const todayStr = getLocalTodayStr();
       for (const [k, s] of Object.entries(nextShifts)) {
         if (!s || s.deletedAt) continue;
         const otMin = getShiftOvertimeMinutes(s);
@@ -547,14 +643,37 @@ export const App: React.FC = () => {
       }
 
       const nowIso = new Date().toISOString();
+
+      // ご要望：ゆうと側（partnerA）の勤務表（シフトデータ）だけすべて論理削除し、さや側（partnerB）は一切触らない
+      if (shouldClearYuutoShiftsAndStamps) {
+        for (const [k, s] of Object.entries(nextShifts)) {
+          if (!s) continue;
+          if (s.partnerId === 'partnerA' || k.endsWith('_partnerA')) {
+            nextShifts[k] = {
+              ...s,
+              overtimeMinutes: 0,
+              overtimeHours: 0,
+              holidayWorkMinutes: 0,
+              holidayWorkHours: 0,
+              isHolidayWork: false,
+              subStampId: undefined,
+              subCustomLabel: undefined,
+              updatedAt: nowIso,
+              deletedAt: nowIso,
+            };
+          }
+        }
+      }
+
       const hasAnyPresetChange =
         shouldApplyHusband12Presets ||
         shouldApplyNursecal202611 ||
         shouldApplySayaPresets ||
+        shouldClearYuutoShiftsAndStamps ||
         hasRenamedToYuuto ||
         shiftsRepaired;
 
-      const nextStore: CalendarDataStore = {
+      const rawInitialStore: CalendarDataStore = {
         ...loaded,
         metadata: nextMetadata || loaded.metadata,
         shifts: nextShifts,
@@ -564,6 +683,9 @@ export const App: React.FC = () => {
         stamps: nextStamps,
         updatedAt: hasAnyPresetChange ? nowIso : loaded.updatedAt || nowIso,
       };
+      const rolledInitial = rolloverUnfinishedShoppingTasks(rawInitialStore);
+      const nextStore = rolledInitial.nextStore;
+      const didRolloverOnLoad = rolledInitial.rolledCount > 0;
 
       if (shouldClearAll) {
         localStorage.setItem(CLEAR_SHIFTS_AND_EVENTS_FLAG, '1');
@@ -577,6 +699,9 @@ export const App: React.FC = () => {
       if (shouldApplySayaPresets) {
         localStorage.setItem(SAYA_10_SHIFTS_FLAG, '1');
       }
+      if (shouldClearYuutoShiftsAndStamps) {
+        localStorage.setItem(CLEAR_YUUTO_SHIFTS_AND_STAMPS_FLAG, '1');
+      }
       // 🔑 共有キーワード（合言葉）の認証状態をチェック
       let currentKeyword = getSavedSharedKeyword();
       if (!currentKeyword && inviteKeyFromHash && isSharedKeywordValid(inviteKeyFromHash)) {
@@ -585,55 +710,130 @@ export const App: React.FC = () => {
       }
       setSavedSharedKeywordState(currentKeyword);
 
-      // 合言葉が未入力の場合（初回起動・未共有端末）はまっさらな状態のカレンダーで起動
+      // 合言葉が未入力の場合（初回起動・未共有端末）もローカル保存済みの予定・シフトは保持したまま起動
       if (!currentKeyword) {
-        const freshStore = createInitialDataStore();
-        setStore(freshStore);
+        if (shouldClearAll || hasAnyPresetChange || didRolloverOnLoad) {
+          await saveLocalStore(nextStore, activeSessionPass || undefined);
+        }
+        setStore(nextStore);
+        const guestGcalCfg = loadGoogleCalendarSyncConfig(
+          nextStore.metadata?.googleCalendarSyncConfig
+        );
+        setGcalSyncConfig(guestGcalCfg);
         setIsLoaded(true);
         // 初回ロード完了後にふんわり合言葉入力モーダルを開く
         setTimeout(() => {
           if (mounted) {
-            setSharedKeywordModalOpen(true);
+            openSharedKeywordModal();
           }
         }, 350);
         return;
       }
 
-      if (shouldClearAll || hasAnyPresetChange) {
+      if (shouldClearAll || hasAnyPresetChange || didRolloverOnLoad) {
         await saveLocalStore(nextStore, activeSessionPass || undefined);
       }
 
+      // 🛡️ 起動時自動バックアップ（同期で万が一消えても復元できるようローカル保存）
+      void saveLocalBackupSnapshot(nextStore, '起動時自動', { minIntervalMs: 30 * 60 * 1000 });
+
       setStore(nextStore);
+      const initialGcalCfg = loadGoogleCalendarSyncConfig(
+        nextStore.metadata?.googleCalendarSyncConfig
+      );
+      setGcalSyncConfig(initialGcalCfg);
       setIsLoaded(true);
 
-      // 合言葉認証済みの端末のみクラウドから最新データを自動マージ取得
+      // 合言葉認証済みの端末のみクラウドから最新データを自動マージ取得 ＋ Googleカレンダー双方向同期
       const initialCfg = loadSyncConfig();
+      let currentWorkingStore = nextStore;
       if (initialCfg.enabled && initialCfg.githubToken) {
+        beginSync();
         try {
-          setIsSyncing(true);
           const { mergedStore } = await syncWithGitHub(
             nextStore,
             initialCfg,
             activeSessionPass || undefined
           );
           if (mounted) {
-            // 📸 クラウドから返ってきた mergedStore に写真が無い場合でもローカルの写真を100%保護
-            const preservedWelcome =
-              nextStore.metadata?.welcomeImageConfig?.dataUrl
-                ? nextStore.metadata.welcomeImageConfig
-                : mergedStore.metadata?.welcomeImageConfig;
-            setStore({
-              ...mergedStore,
-              metadata: {
-                ...mergedStore.metadata,
-                welcomeImageConfig: preservedWelcome || mergedStore.metadata?.welcomeImageConfig,
-              },
-            });
+            // 起動中の操作で入力されたシフト等を上書きしないよう、最新の latestStoreRef.current と差分マージ＋未完了買い物タスクの翌日自動繰越
+            const rawMerged = mergeCalendarStores(latestStoreRef.current, mergedStore);
+            currentWorkingStore = rolloverUnfinishedShoppingTasks(rawMerged).nextStore;
+            setStore(currentWorkingStore);
+            await saveLocalStore(currentWorkingStore, activeSessionPass || undefined);
+            if (currentWorkingStore.metadata?.googleCalendarSyncConfig) {
+              const mergedGcalCfg = loadGoogleCalendarSyncConfig(
+                currentWorkingStore.metadata.googleCalendarSyncConfig
+              );
+              setGcalSyncConfig(mergedGcalCfg);
+              saveGoogleCalendarSyncConfig(mergedGcalCfg);
+            }
           }
         } catch {
           // オフライン時はローカルデータを維持
         } finally {
-          if (mounted) setIsSyncing(false);
+          endSync();
+        }
+      }
+
+      // 🔄 起動時にGoogleカレンダー＆Geminiの予定も自動で双方向同期
+      const activeGcalCfg = loadGoogleCalendarSyncConfig(
+        currentWorkingStore.metadata?.googleCalendarSyncConfig
+      );
+      if (
+        mounted &&
+        activeGcalCfg.enabled &&
+        activeGcalCfg.autoSync &&
+        (activeGcalCfg.partnerAGasUrl || activeGcalCfg.partnerBGasUrl)
+      ) {
+        beginSync();
+        try {
+          const gcalRes = await syncWithGoogleCalendar(
+            latestStoreRef.current,
+            activeGcalCfg,
+            getActivePartnerId()
+          );
+          if (mounted) {
+            // Googleカレンダー同期中に入力されたシフト等を絶対に消さないよう最新ストアとマージ
+            const safeAfterGcal = mergeCalendarStores(latestStoreRef.current, gcalRes.nextStore);
+            setStore(safeAfterGcal);
+            if (safeAfterGcal.metadata?.googleCalendarSyncConfig) {
+              setGcalSyncConfig(safeAfterGcal.metadata.googleCalendarSyncConfig);
+            }
+            await saveLocalStore(safeAfterGcal, activeSessionPass || undefined);
+            lastFocusGoogleSyncAtRef.current = Date.now();
+            if (
+              (gcalRes.importedCount > 0 || gcalRes.updatedCount > 0 || gcalRes.pushedCount > 0) &&
+              initialCfg.enabled &&
+              initialCfg.githubToken
+            ) {
+              try {
+                const { mergedStore } = await syncWithGitHub(
+                  latestStoreRef.current,
+                  initialCfg,
+                  activeSessionPass || undefined
+                );
+                if (mounted) {
+                  const safeCloudAfterGcal = mergeCalendarStores(latestStoreRef.current, mergedStore);
+                  setStore(safeCloudAfterGcal);
+                  await saveLocalStore(safeCloudAfterGcal, activeSessionPass || undefined);
+                  if (safeCloudAfterGcal.metadata?.googleCalendarSyncConfig) {
+                    const mergedGcalCfg = loadGoogleCalendarSyncConfig(
+                      safeCloudAfterGcal.metadata.googleCalendarSyncConfig
+                    );
+                    setGcalSyncConfig(mergedGcalCfg);
+                    saveGoogleCalendarSyncConfig(mergedGcalCfg);
+                  }
+                }
+              } catch {
+                // ignore
+              }
+            }
+          }
+        } catch {
+          // ignore background gcal error on startup
+        } finally {
+          endSync();
         }
       }
     }).catch((err) => {
@@ -648,31 +848,186 @@ export const App: React.FC = () => {
     };
   }, []);
 
-  // 📸 起動時のお気に入り写真・ウェルカム画面自動表示
+  // 📸 起動時のお気に入り写真・今日の予定＆やることリスト ポップアップ自動表示
   const hasCheckedWelcomeLaunchRef = useRef(false);
   useEffect(() => {
     if (!isLoaded || hasCheckedWelcomeLaunchRef.current) return;
     hasCheckedWelcomeLaunchRef.current = true;
 
     const welcomeCfg = store.metadata?.welcomeImageConfig;
-    if (welcomeCfg && welcomeCfg.enabled && welcomeCfg.dataUrl) {
-      const today = new Date();
-      const todayStr = `${today.getFullYear()}-${String(today.getMonth() + 1).padStart(2, '0')}-${String(
-        today.getDate()
-      ).padStart(2, '0')}`;
-      if (welcomeCfg.mode === 'daily') {
-        if (welcomeCfg.lastShownDate !== todayStr) {
-          openWelcomeModal();
-        }
-      } else {
+    const isWelcomeEnabled = welcomeCfg ? welcomeCfg.enabled : true;
+    if (isWelcomeEnabled) {
+      const todayStr = getLocalTodayStr();
+      if (welcomeCfg?.lastShownDate !== todayStr) {
         openWelcomeModal();
       }
     }
   }, [isLoaded, store.metadata?.welcomeImageConfig, openWelcomeModal]);
 
-  // ストア変更時のローカル保存＆自動クラウド同期（合言葉未設定でもデフォルト夫婦暗号鍵で自動同期）
+  // 連続シフト入力・連続タスク完了時などに古い通信レスポンスが新しい操作を上書きしないための直列化＆デバウンス同期キュー
+  const cloudSyncTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const cloudSyncInFlightRef = useRef<boolean>(false);
+  const cloudSyncPendingRef = useRef<boolean>(false);
+  const gcalSyncTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const gcalSyncInFlightRef = useRef<boolean>(false);
+  const gcalSyncPendingRef = useRef<boolean>(false);
+  const lastFocusGoogleSyncAtRef = useRef<number>(Date.now());
+
+  useEffect(() => {
+    return () => {
+      if (cloudSyncTimerRef.current) clearTimeout(cloudSyncTimerRef.current);
+      if (gcalSyncTimerRef.current) clearTimeout(gcalSyncTimerRef.current);
+    };
+  }, []);
+
+  const runSerializedCloudSync = useCallback(async () => {
+    if (!syncConfig.enabled || !syncConfig.autoSync || !syncConfig.githubToken) return;
+    if (cloudSyncInFlightRef.current) {
+      cloudSyncPendingRef.current = true;
+      return;
+    }
+
+    cloudSyncInFlightRef.current = true;
+    cloudSyncPendingRef.current = false;
+    beginSync();
+
+    try {
+      const snapshotBeforeSync = latestStoreRef.current;
+      const { mergedStore } = await syncWithGitHub(snapshotBeforeSync, syncConfig, sessionPassword);
+
+      // 通信中に入力された最新のシフト・予定（latestStoreRef.current）を最優先でマージし、古いレスポンスで絶対に上書きしない！
+      const finalMerged = mergeCalendarStores(latestStoreRef.current, mergedStore);
+      setStore(finalMerged);
+      await saveLocalStore(finalMerged, sessionPassword || undefined);
+      if (finalMerged.metadata?.googleCalendarSyncConfig) {
+        const mergedGcalCfg = loadGoogleCalendarSyncConfig(
+          finalMerged.metadata.googleCalendarSyncConfig
+        );
+        setGcalSyncConfig(mergedGcalCfg);
+        saveGoogleCalendarSyncConfig(mergedGcalCfg);
+      }
+    } catch {
+      // オフライン時はローカル保存を維持
+    } finally {
+      cloudSyncInFlightRef.current = false;
+      endSync();
+      // 通信中にさらなるシフト入力等が行われていた場合は、最新状態で追従同期を実行
+      if (cloudSyncPendingRef.current) {
+        cloudSyncPendingRef.current = false;
+        void runSerializedCloudSync();
+      }
+    }
+  }, [beginSync, endSync, sessionPassword, setStore, syncConfig]);
+
+  const runSerializedGoogleSync = useCallback(async () => {
+    if (gcalSyncInFlightRef.current) {
+      gcalSyncPendingRef.current = true;
+      return;
+    }
+
+    const snapshot = latestStoreRef.current;
+    const currentGcalCfg = loadGoogleCalendarSyncConfig(
+      snapshot.metadata?.googleCalendarSyncConfig || gcalSyncConfig
+    );
+    if (
+      !currentGcalCfg?.enabled ||
+      !currentGcalCfg?.autoSync ||
+      (!currentGcalCfg.partnerAGasUrl && !currentGcalCfg.partnerBGasUrl)
+    ) {
+      return;
+    }
+
+    gcalSyncInFlightRef.current = true;
+    gcalSyncPendingRef.current = false;
+    beginSync();
+
+    try {
+      void saveLocalBackupSnapshot(latestStoreRef.current, 'Google同期前自動', {
+        minIntervalMs: 10 * 60 * 1000,
+      });
+      const gcalRes = await syncWithGoogleCalendar(
+        latestStoreRef.current,
+        currentGcalCfg,
+        activePartner
+      );
+      const safeAfterGcal = mergeCalendarStores(latestStoreRef.current, gcalRes.nextStore);
+      setStore(safeAfterGcal);
+      if (safeAfterGcal.metadata?.googleCalendarSyncConfig) {
+        const mergedGcalCfg = loadGoogleCalendarSyncConfig(
+          safeAfterGcal.metadata.googleCalendarSyncConfig
+        );
+        setGcalSyncConfig(mergedGcalCfg);
+        saveGoogleCalendarSyncConfig(mergedGcalCfg);
+      }
+      await saveLocalStore(safeAfterGcal, sessionPassword || undefined);
+
+      if (
+        (gcalRes.importedCount > 0 || gcalRes.updatedCount > 0 || gcalRes.pushedCount > 0) &&
+        syncConfig.enabled &&
+        syncConfig.autoSync &&
+        syncConfig.githubToken
+      ) {
+        if (cloudSyncTimerRef.current) {
+          clearTimeout(cloudSyncTimerRef.current);
+          cloudSyncTimerRef.current = null;
+        }
+        void runSerializedCloudSync();
+      }
+    } catch {
+      // Googleカレンダー・Googleタスク通信失敗時もローカル・GitHub同期は継続
+    } finally {
+      gcalSyncInFlightRef.current = false;
+      endSync();
+      if (gcalSyncPendingRef.current) {
+        gcalSyncPendingRef.current = false;
+        void runSerializedGoogleSync();
+      }
+    }
+  }, [
+    activePartner,
+    beginSync,
+    endSync,
+    gcalSyncConfig,
+    runSerializedCloudSync,
+    sessionPassword,
+    setStore,
+    syncConfig,
+  ]);
+
+  // 画面復帰時（日付が変わった翌朝や別タブから戻ったとき等）に未完了の買い物タスクを今日へ自動繰越＋Google同期
+  useEffect(() => {
+    if (!isLoaded) return;
+    const triggerFocusSync = () => {
+      const rolled = rolloverUnfinishedShoppingTasks(latestStoreRef.current);
+      if (rolled.rolledCount > 0) {
+        setStore(rolled.nextStore);
+        void saveLocalStore(rolled.nextStore, sessionPassword || undefined);
+      }
+      const nowMs = Date.now();
+      if (nowMs - lastFocusGoogleSyncAtRef.current < 10_000) return;
+      lastFocusGoogleSyncAtRef.current = nowMs;
+      void runSerializedGoogleSync();
+    };
+    const handleVisibilityChange = () => {
+      if (document.visibilityState === 'visible') {
+        triggerFocusSync();
+      }
+    };
+    window.addEventListener('focus', triggerFocusSync);
+    document.addEventListener('visibilitychange', handleVisibilityChange);
+    return () => {
+      window.removeEventListener('focus', triggerFocusSync);
+      document.removeEventListener('visibilitychange', handleVisibilityChange);
+    };
+  }, [isLoaded, runSerializedGoogleSync]);
+
+  // ストア変更時のローカル保存＆自動クラウド同期＆自動Googleカレンダー/タスク双方向同期
   const commitStore = useCallback(
-    async (nextStore: CalendarDataStore, triggerAutoCloud = true) => {
+    async (
+      nextStore: CalendarDataStore,
+      triggerAutoCloud = true,
+      triggerGoogleSync = false
+    ) => {
       const stamped: CalendarDataStore = {
         ...nextStore,
         updatedAt: new Date().toISOString(),
@@ -680,34 +1035,48 @@ export const App: React.FC = () => {
       setStore(stamped);
       await saveLocalStore(stamped, sessionPassword || undefined);
 
+      // 1. 予定・タスクの変更時のみGoogleカレンダー＆Googleタスク自動双方向同期（デバウンス＋直列化）
+      const currentGcalCfg = loadGoogleCalendarSyncConfig(
+        stamped.metadata?.googleCalendarSyncConfig || gcalSyncConfig
+      );
+      if (
+        triggerAutoCloud &&
+        triggerGoogleSync &&
+        currentGcalCfg?.enabled &&
+        currentGcalCfg?.autoSync &&
+        (currentGcalCfg.partnerAGasUrl || currentGcalCfg.partnerBGasUrl)
+      ) {
+        if (gcalSyncTimerRef.current) {
+          clearTimeout(gcalSyncTimerRef.current);
+        }
+        gcalSyncTimerRef.current = setTimeout(() => {
+          void runSerializedGoogleSync();
+        }, 500);
+      }
+
+      // 2. 夫婦共有クラウド（GitHub Gist/Repo）へデバウンス＆直列化して自動同期
       if (
         triggerAutoCloud &&
         syncConfig.enabled &&
         syncConfig.autoSync &&
         syncConfig.githubToken
       ) {
-        try {
-          setIsSyncing(true);
-          const { mergedStore } = await syncWithGitHub(stamped, syncConfig, sessionPassword);
-          const preservedWelcome =
-            stamped.metadata?.welcomeImageConfig?.dataUrl
-              ? stamped.metadata.welcomeImageConfig
-              : mergedStore.metadata?.welcomeImageConfig;
-          setStore({
-            ...mergedStore,
-            metadata: {
-              ...mergedStore.metadata,
-              welcomeImageConfig: preservedWelcome || mergedStore.metadata?.welcomeImageConfig,
-            },
-          });
-        } catch {
-          // オフライン時はローカル保存を維持
-        } finally {
-          setIsSyncing(false);
+        if (cloudSyncTimerRef.current) {
+          clearTimeout(cloudSyncTimerRef.current);
         }
+        cloudSyncTimerRef.current = setTimeout(() => {
+          void runSerializedCloudSync();
+        }, 650);
       }
     },
-    [sessionPassword, syncConfig]
+    [
+      gcalSyncConfig,
+      runSerializedCloudSync,
+      runSerializedGoogleSync,
+      sessionPassword,
+      setStore,
+      syncConfig,
+    ]
   );
 
   // 🔑 合言葉の検証と共有カレンダー同期開始
@@ -732,21 +1101,22 @@ export const App: React.FC = () => {
       setSyncConfig(nextSyncCfg);
 
       // 直ちにクラウドから最新データを同期ダウンロード
+      beginSync();
       try {
-        setIsSyncing(true);
-        const { mergedStore } = await syncWithGitHub(store, nextSyncCfg, sessionPassword);
-        const preservedWelcome =
-          store.metadata?.welcomeImageConfig?.dataUrl
-            ? store.metadata.welcomeImageConfig
-            : mergedStore.metadata?.welcomeImageConfig;
-        const finalStore: CalendarDataStore = {
-          ...mergedStore,
-          metadata: {
-            ...mergedStore.metadata,
-            welcomeImageConfig: preservedWelcome || mergedStore.metadata?.welcomeImageConfig,
-          },
-        };
+        const { mergedStore } = await syncWithGitHub(
+          latestStoreRef.current,
+          nextSyncCfg,
+          sessionPassword
+        );
+        const finalStore = mergeCalendarStores(latestStoreRef.current, mergedStore);
         setStore(finalStore);
+        if (finalStore.metadata?.googleCalendarSyncConfig) {
+          const mergedGcalCfg = loadGoogleCalendarSyncConfig(
+            finalStore.metadata.googleCalendarSyncConfig
+          );
+          setGcalSyncConfig(mergedGcalCfg);
+          saveGoogleCalendarSyncConfig(mergedGcalCfg);
+        }
         await saveLocalStore(finalStore, sessionPassword || undefined);
         showToast('✨ 合言葉が確認できました！カレンダーの共有を開始しました💕');
         return { success: true };
@@ -754,10 +1124,10 @@ export const App: React.FC = () => {
         showToast('⚠️ 同期中に一時的なエラーが発生しました');
         return { success: true };
       } finally {
-        setIsSyncing(false);
+        endSync();
       }
     },
-    [sessionPassword, showToast, store]
+    [beginSync, endSync, sessionPassword, setStore, showToast]
   );
 
   // 🚪 カレンダーの共有を解除（ログアウトしてまっさらな状態に戻す）
@@ -794,19 +1164,23 @@ export const App: React.FC = () => {
       stamp: StampPreset | null,
       advanceDate = true
     ) => {
-      const shiftId = `${dateStr}_${partnerId}`;
+      const targetDate = dateStr || selectedDateRef.current;
+      const curStore = latestStoreRef.current;
+      const shiftId = `${targetDate}_${partnerId}`;
       const nowIso = new Date().toISOString();
-      const existing = store.shifts[shiftId];
+      const existing = curStore.shifts[shiftId];
+      const activeExisting = existing && !existing.deletedAt ? existing : undefined;
 
       let nextShift: ShiftEntry;
       if (!stamp) {
         nextShift = {
           id: shiftId,
-          date: dateStr,
+          date: targetDate,
           partnerId,
-          stampId: existing?.stampId || '',
+          stampId: activeExisting?.stampId || '',
+          googleEventIds: activeExisting?.googleEventIds,
           createdBy: activePartner,
-          createdAt: existing?.createdAt || nowIso,
+          createdAt: activeExisting?.createdAt || nowIso,
           updatedAt: nowIso,
           deletedAt: nowIso,
         };
@@ -816,67 +1190,99 @@ export const App: React.FC = () => {
           stamp.label.includes('休出') ||
           stamp.label.includes('休日出勤')
         );
-        const todayDate = new Date();
-        const todayStr = `${todayDate.getFullYear()}-${String(todayDate.getMonth() + 1).padStart(2, '0')}-${String(todayDate.getDate()).padStart(2, '0')}`;
-        const isFutureDate = dateStr > todayStr;
+        const todayStr = getLocalTodayStr();
+        const isFutureDate = targetDate > todayStr;
+        const existingOtMin = getShiftOvertimeMinutes(activeExisting);
+        const existingHwMin = getShiftHolidayWorkMinutes(activeExisting);
 
         nextShift = {
-          ...(existing && !existing.deletedAt ? existing : {}),
+          ...(activeExisting || {}),
           id: shiftId,
-          date: dateStr,
+          date: targetDate,
           partnerId,
           stampId: stamp.id,
+          customLabel: undefined,
           startTime: stamp.startTime,
           endTime: stamp.endTime,
-          isHolidayWork: isHolWorkStamp ? true : (existing?.isHolidayWork || false),
-          holidayWorkMinutes: isHolWorkStamp ? (existing?.holidayWorkMinutes || 240) : existing?.holidayWorkMinutes,
-          holidayWorkHours: isHolWorkStamp ? (existing?.holidayWorkHours || 4) : existing?.holidayWorkHours,
+          isHolidayWork: isHolWorkStamp,
+          holidayWorkMinutes: isHolWorkStamp ? (existingHwMin > 0 ? existingHwMin : 240) : 0,
+          holidayWorkHours: isHolWorkStamp
+            ? Math.round(((existingHwMin > 0 ? existingHwMin : 240) / 60) * 10) / 10
+            : 0,
+          overtimeMinutes: isHolWorkStamp || stamp.isHoliday ? 0 : existingOtMin,
+          overtimeHours:
+            isHolWorkStamp || stamp.isHoliday
+              ? 0
+              : Math.round((existingOtMin / 60) * 10) / 10,
+          overtimeStartTime:
+            isHolWorkStamp || stamp.isHoliday ? undefined : activeExisting?.overtimeStartTime,
+          overtimeEndTime:
+            isHolWorkStamp || stamp.isHoliday ? undefined : activeExisting?.overtimeEndTime,
           // 未来日（登録日より後）は固定で仮予定（未確定）にする
-          isTentativeHolidayWork: isHolWorkStamp && isFutureDate ? true : existing?.isTentativeHolidayWork,
-          holidayWorkStatus: isHolWorkStamp && isFutureDate ? 'tentative' : existing?.holidayWorkStatus,
-          isTentativeOvertime: isFutureDate && ((existing?.overtimeMinutes || 0) > 0 || (existing?.overtimeHours || 0) > 0) ? true : existing?.isTentativeOvertime,
-          overtimeStatus: isFutureDate && ((existing?.overtimeMinutes || 0) > 0 || (existing?.overtimeHours || 0) > 0) ? 'tentative' : existing?.overtimeStatus,
+          isTentativeHolidayWork: isHolWorkStamp
+            ? isFutureDate
+              ? true
+              : Boolean(activeExisting?.isTentativeHolidayWork)
+            : false,
+          holidayWorkStatus: isHolWorkStamp
+            ? isFutureDate
+              ? 'tentative'
+              : activeExisting?.holidayWorkStatus || 'confirmed'
+            : 'confirmed',
+          isTentativeOvertime:
+            !isHolWorkStamp && !stamp.isHoliday && existingOtMin > 0
+              ? isFutureDate
+                ? true
+                : Boolean(activeExisting?.isTentativeOvertime)
+              : false,
+          overtimeStatus:
+            !isHolWorkStamp && !stamp.isHoliday && existingOtMin > 0
+              ? isFutureDate
+                ? 'tentative'
+                : activeExisting?.overtimeStatus || 'confirmed'
+              : 'confirmed',
           createdBy: activePartner,
-          createdAt: existing?.createdAt || nowIso,
+          createdAt: activeExisting?.createdAt || nowIso,
           updatedAt: nowIso,
           deletedAt: null,
         };
       }
 
-      const nextStore: CalendarDataStore = {
-        ...store,
-        shifts: {
-          ...store.shifts,
-          [shiftId]: nextShift,
-        },
-      };
-      commitStore(nextStore);
-
       if (advanceDate) {
-        // 連続スタンプモード時は翌日へ自動移動！
-        const nextDate = addDaysToDateStr(dateStr, 1);
+        // 連続スタンプモード時は即座に翌日へ移動（高速連打でも確実に次の日へ進むようRefも同期更新）
+        const nextDate = addDaysToDateStr(targetDate, 1);
         setSelectedDate(nextDate);
         const [ny, nm] = nextDate.split('-').map(Number);
         setYear(ny);
         setMonth(nm);
       } else {
-        const [, m, d] = dateStr.split('-').map(Number);
+        const [, m, d] = targetDate.split('-').map(Number);
         showToast(
           stamp
             ? `✨ ${m}/${d} のシフトを「${stamp.label}」に更新しました`
             : `🧹 ${m}/${d} のシフトをクリアしました`
         );
       }
+
+      const nextStore: CalendarDataStore = {
+        ...curStore,
+        shifts: {
+          ...curStore.shifts,
+          [shiftId]: nextShift,
+        },
+      };
+      void commitStore(nextStore, true, true);
     },
-    [activePartner, commitStore, showToast, store]
+    [activePartner, commitStore, setSelectedDate, showToast]
   );
 
   // 指定日のサブシフト（仕事終わり・休日のバイト）や残業・休日出勤時間を更新（日付は移動しない）
   const handleUpdateShiftDetails = useCallback(
     (dateStr: string, partnerId: PartnerId, patch: Partial<ShiftEntry>) => {
+      const curStore = latestStoreRef.current;
       const shiftId = `${dateStr}_${partnerId}`;
       const nowIso = new Date().toISOString();
-      const existing = store.shifts[shiftId];
+      const existing = curStore.shifts[shiftId];
       const activeExisting = existing && !existing.deletedAt ? existing : undefined;
 
       const defaultStampId = activeExisting?.stampId
@@ -925,8 +1331,7 @@ export const App: React.FC = () => {
       };
 
       // 💡 ユーザー要望：登録日（今日）より後の未来日の残業・休日出勤は、固定で仮残業（未確定）にする！
-      const todayDate = new Date();
-      const todayStr = `${todayDate.getFullYear()}-${String(todayDate.getMonth() + 1).padStart(2, '0')}-${String(todayDate.getDate()).padStart(2, '0')}`;
+      const todayStr = getLocalTodayStr();
       const isFutureDate = dateStr > todayStr;
 
       if (isFutureDate) {
@@ -948,16 +1353,29 @@ export const App: React.FC = () => {
         }
       }
 
-      commitStore({
-        ...store,
-        shifts: {
-          ...store.shifts,
-          [shiftId]: nextShift,
+      if (getShiftOvertimeMinutes(nextShift) === 0) {
+        nextShift.isTentativeOvertime = false;
+        nextShift.overtimeStatus = 'confirmed';
+      }
+      if (getShiftHolidayWorkMinutes(nextShift) === 0 && !nextShift.isHolidayWork) {
+        nextShift.isTentativeHolidayWork = false;
+        nextShift.holidayWorkStatus = 'confirmed';
+      }
+
+      void commitStore(
+        {
+          ...curStore,
+          shifts: {
+            ...curStore.shifts,
+            [shiftId]: nextShift,
+          },
         },
-      });
+        true,
+        true
+      );
 
       const [, m, d] = dateStr.split('-').map(Number);
-      const pName = store.metadata.partners[partnerId].name;
+      const pName = curStore.metadata.partners[partnerId].name;
       if (
         patch.overtimeMinutes !== undefined ||
         patch.holidayWorkMinutes !== undefined ||
@@ -988,22 +1406,24 @@ export const App: React.FC = () => {
         showToast(`✨ ${m}/${d}（${pName}）のシフト詳細を反映しました！`);
       }
     },
-    [activePartner, commitStore, showToast, store]
+    [activePartner, commitStore, showToast]
   );
 
-  // その日の終わりにアプリから実残業時間を確定させるコールバック
+  // 翌日以降にアプリを開いたときに実残業・休出時間を確定させるコールバック
   const handleConfirmShiftActual = useCallback(
     (dateStr: string, partnerId: PartnerId, actualMinutes: number, isHolidayWork: boolean) => {
       const shiftId = `${dateStr}_${partnerId}`;
-      const existing = store.shifts[shiftId];
+      const existing = latestStoreRef.current.shifts[shiftId];
       if (!existing) return;
 
       const nowIso = new Date().toISOString();
       const patch: Partial<ShiftEntry> = isHolidayWork
         ? {
-            isHolidayWork: true,
+            isHolidayWork: actualMinutes > 0,
             isTentativeHolidayWork: false,
             isTentativeOvertime: false,
+            holidayWorkStatus: 'confirmed',
+            overtimeStatus: 'confirmed',
             holidayWorkMinutes: actualMinutes,
             holidayWorkHours: Math.round((actualMinutes / 60) * 10) / 10,
             overtimeMinutes: 0,
@@ -1014,6 +1434,8 @@ export const App: React.FC = () => {
             isHolidayWork: false,
             isTentativeHolidayWork: false,
             isTentativeOvertime: false,
+            holidayWorkStatus: 'confirmed',
+            overtimeStatus: 'confirmed',
             overtimeMinutes: actualMinutes,
             overtimeHours: Math.round((actualMinutes / 60) * 10) / 10,
             holidayWorkMinutes: 0,
@@ -1024,11 +1446,11 @@ export const App: React.FC = () => {
       handleUpdateShiftDetails(dateStr, partnerId, patch);
       showToast(
         actualMinutes > 0
-          ? `🎉 お疲れさまでした！実残業 ${formatMinutesToJa(actualMinutes)} で確定しました！`
-          : `🎉 お疲れさまでした！残業なし(0分)で確定しました！`
+          ? `🎉 お疲れさまでした！${isHolidayWork ? '実休日出勤' : '実残業'} ${formatMinutesToJa(actualMinutes)} で確定しました！`
+          : `🎉 お疲れさまでした！${isHolidayWork ? '休出なし(0分)' : '残業なし(0分)'}で確定しました！`
       );
     },
-    [handleUpdateShiftDetails, showToast, store.shifts]
+    [handleUpdateShiftDetails, showToast]
   );
 
   // 仮残業のキャンセル（残業なし・0分で完了）
@@ -1036,8 +1458,11 @@ export const App: React.FC = () => {
     (dateStr: string, partnerId: PartnerId) => {
       const nowIso = new Date().toISOString();
       handleUpdateShiftDetails(dateStr, partnerId, {
+        isHolidayWork: false,
         isTentativeHolidayWork: false,
         isTentativeOvertime: false,
+        holidayWorkStatus: 'confirmed',
+        overtimeStatus: 'confirmed',
         holidayWorkMinutes: 0,
         holidayWorkHours: 0,
         overtimeMinutes: 0,
@@ -1052,38 +1477,65 @@ export const App: React.FC = () => {
   // AI画像読取やナスカレ連携からの一括シフト＆予定登録
   const handleBulkApplyShiftsAndEvents = useCallback(
     (newShifts: ShiftEntry[], newEvents: ScheduleEvent[], summaryMsg: string) => {
-      const nextShifts = { ...store.shifts };
+      const curStore = latestStoreRef.current;
+      const nextShifts = { ...curStore.shifts };
       for (const s of newShifts) {
-        nextShifts[s.id] = s;
+        const prev = curStore.shifts[s.id];
+        const activePrev = prev && !prev.deletedAt ? prev : undefined;
+        nextShifts[s.id] = {
+          ...(activePrev || {}),
+          ...s,
+          overtimeMinutes: s.overtimeMinutes ?? activePrev?.overtimeMinutes,
+          overtimeHours: s.overtimeHours ?? activePrev?.overtimeHours,
+          overtimeStartTime: s.overtimeStartTime ?? activePrev?.overtimeStartTime,
+          overtimeEndTime: s.overtimeEndTime ?? activePrev?.overtimeEndTime,
+          isTentativeOvertime: s.isTentativeOvertime ?? activePrev?.isTentativeOvertime,
+          overtimeStatus: s.overtimeStatus ?? activePrev?.overtimeStatus,
+          isHolidayWork: s.isHolidayWork ?? activePrev?.isHolidayWork,
+          holidayWorkMinutes: s.holidayWorkMinutes ?? activePrev?.holidayWorkMinutes,
+          holidayWorkHours: s.holidayWorkHours ?? activePrev?.holidayWorkHours,
+          isTentativeHolidayWork: s.isTentativeHolidayWork ?? activePrev?.isTentativeHolidayWork,
+          holidayWorkStatus: s.holidayWorkStatus ?? activePrev?.holidayWorkStatus,
+          subStampId: s.subStampId ?? activePrev?.subStampId,
+          subCustomLabel: s.subCustomLabel ?? activePrev?.subCustomLabel,
+          subStartTime: s.subStartTime ?? activePrev?.subStartTime,
+          subEndTime: s.subEndTime ?? activePrev?.subEndTime,
+          memo: s.memo ?? activePrev?.memo,
+        };
       }
-      const nextEvents = { ...store.events };
+      const nextEvents = { ...curStore.events };
       for (const ev of newEvents) {
         nextEvents[ev.id] = ev;
       }
-      commitStore({
-        ...store,
-        shifts: nextShifts,
-        events: nextEvents,
-      });
+      void commitStore(
+        {
+          ...curStore,
+          shifts: nextShifts,
+          events: nextEvents,
+        },
+        true,
+        newEvents.length > 0 || newShifts.length > 0
+      );
       showToast(summaryMsg);
     },
-    [commitStore, showToast, store]
+    [commitStore, showToast]
   );
 
   // 日付ごとの「🍳すれ違いサポートアイコン」をON/OFF
   const handleToggleDaySupportBadge = useCallback(
     (dateStr: string, badge: string) => {
+      const curStore = latestStoreRef.current;
       const nowIso = new Date().toISOString();
-      const existing = store.daySupports?.[dateStr];
+      const existing = curStore.daySupports?.[dateStr];
       const currentBadges = existing?.badges || [];
       const nextBadges = currentBadges.includes(badge)
         ? currentBadges.filter((b) => b !== badge)
         : [...currentBadges, badge];
 
       const nextStore: CalendarDataStore = {
-        ...store,
+        ...curStore,
         daySupports: {
-          ...(store.daySupports || {}),
+          ...(curStore.daySupports || {}),
           [dateStr]: {
             id: `support_${dateStr}`,
             date: dateStr,
@@ -1093,9 +1545,9 @@ export const App: React.FC = () => {
           },
         },
       };
-      commitStore(nextStore);
+      void commitStore(nextStore);
     },
-    [activePartner, commitStore, store]
+    [activePartner, commitStore]
   );
 
   // 月間カレンダーの日付セルを「シングルタップ」した時の処理（その日に選択移動。勝手にスタンプされるバグを完全に防止）
@@ -1117,86 +1569,100 @@ export const App: React.FC = () => {
   // 月間カレンダーの日付セルを「ダブルタップ」した時の処理（TimeTree風：その日のすべての予定を表示）
   const handleCellDoubleTap = useCallback(
     (dateStr: string) => {
-      setSelectedDate(dateStr);
-      const [ny, nm] = dateStr.split('-').map(Number);
-      if (ny !== year || nm !== month) {
-        setYear(ny);
-        setMonth(nm);
-      }
-      setOpenEventFormDirectly(false);
-      setDayDetailOpen(true);
+      openDayDetailModal(dateStr, false);
     },
-    [month, year]
+    [openDayDetailModal]
   );
 
   // 右下の「＋」ボタンから選択中の日（または指定日）に予定・タスクを直接追加する処理
   const handleQuickAddForDate = useCallback(
     (dateStr: string) => {
-      setSelectedDate(dateStr);
-      const [ny, nm] = dateStr.split('-').map(Number);
-      if (ny !== year || nm !== month) {
-        setYear(ny);
-        setMonth(nm);
-      }
-      setOpenEventFormDirectly(true);
-      setDayDetailOpen(true);
+      openDayDetailModal(dateStr, true);
     },
-    [month, year]
+    [openDayDetailModal]
   );
 
   // 予定・タスクの追加・更新
   const handleSaveEvent = useCallback(
     (ev: ScheduleEvent) => {
+      const curStore = latestStoreRef.current;
+      const stampedEv: ScheduleEvent = ev.isTask
+        ? { ...ev, googleTaskSynced: false }
+        : { ...ev, googleCalSynced: false };
       const nextStore: CalendarDataStore = {
-        ...store,
+        ...curStore,
         events: {
-          ...store.events,
-          [ev.id]: ev,
+          ...curStore.events,
+          [stampedEv.id]: stampedEv,
         },
       };
-      commitStore(nextStore);
-      const [, m, d] = ev.date.split('-').map(Number);
+      void commitStore(nextStore, true, true);
+      const [, m, d] = stampedEv.date.split('-').map(Number);
       showToast(
-        `${ev.isTask ? '✅' : '📅'} ${m}/${d} に「${ev.title}」を登録しました💕`
+        `${stampedEv.isTask ? '✅' : '📅'} ${m}/${d} に「${stampedEv.title}」を登録しました💕`
       );
     },
-    [commitStore, showToast, store]
+    [commitStore, showToast]
   );
 
-  // タスクの完了／未完了を1タップ切替
+  // 予定・タスクの一括更新（アトミック保存）
+  const handleSaveEvents = useCallback(
+    (evs: ScheduleEvent[]) => {
+      if (evs.length === 0) return;
+      const curStore = latestStoreRef.current;
+      const nextEvents = { ...curStore.events };
+      for (const ev of evs) {
+        nextEvents[ev.id] = ev.isTask
+          ? { ...ev, googleTaskSynced: false }
+          : { ...ev, googleCalSynced: false };
+      }
+      void commitStore({ ...curStore, events: nextEvents }, true, true);
+      showToast(`✅ ${evs.length}件のタスクを更新しました💕`);
+    },
+    [commitStore, showToast]
+  );
+
+  // タスクの完了／未完了を1タップ切替（Googleタスクへも確実に双方同期）
   const handleToggleTaskComplete = useCallback(
     (eventId: string) => {
-      const existing = store.events[eventId];
+      const curStore = latestStoreRef.current;
+      const existing = curStore.events[eventId];
       if (!existing) return;
       const nowIso = new Date().toISOString();
       const nextCompleted = !existing.isCompleted;
       const nextStore: CalendarDataStore = {
-        ...store,
+        ...curStore,
         events: {
-          ...store.events,
+          ...curStore.events,
           [eventId]: {
             ...existing,
             isCompleted: nextCompleted,
+            googleTaskSynced: false,
             updatedAt: nowIso,
           },
         },
       };
-      commitStore(nextStore);
+      void commitStore(nextStore, true, true);
       showToast(nextCompleted ? '✅ タスクを完了にしました！' : '⬜ タスクを未完了に戻しました');
     },
-    [commitStore, showToast, store]
+    [commitStore, showToast]
   );
 
-  // 予定の論理削除
+  // 予定の論理削除（誤操作防止の確認ダイアログ付き）
   const handleDeleteEvent = useCallback(
     (eventId: string) => {
-      const existing = store.events[eventId];
+      const curStore = latestStoreRef.current;
+      const existing = curStore.events[eventId];
       if (!existing) return;
+      const itemLabel = existing.isTask ? 'タスク' : '予定';
+      if (!window.confirm(`「${existing.title}」の${itemLabel}を消しますか？`)) {
+        return;
+      }
       const nowIso = new Date().toISOString();
       const nextStore: CalendarDataStore = {
-        ...store,
+        ...curStore,
         events: {
-          ...store.events,
+          ...curStore.events,
           [eventId]: {
             ...existing,
             updatedAt: nowIso,
@@ -1204,59 +1670,93 @@ export const App: React.FC = () => {
           },
         },
       };
-      commitStore(nextStore);
+      void commitStore(nextStore, true, true);
       showToast('予定を削除しました');
     },
-    [commitStore, showToast, store]
+    [commitStore, showToast]
   );
 
   // 登録されているすべての予定・タスクを一括削除
   const handleClearAllEvents = useCallback(() => {
+    const curStore = latestStoreRef.current;
+    void saveLocalBackupSnapshot(curStore, '予定一括削除前', { force: true });
     const nowIso = new Date().toISOString();
     const deletedEvents: Record<string, ScheduleEvent> = {};
-    for (const [id, ev] of Object.entries(store.events)) {
+    for (const [id, ev] of Object.entries(curStore.events)) {
       deletedEvents[id] = {
         ...ev,
         updatedAt: nowIso,
         deletedAt: nowIso,
       };
     }
-    commitStore({
-      ...store,
-      events: deletedEvents,
-      daySupports: {},
-    });
+    const clearedSupports: CalendarDataStore['daySupports'] = {};
+    for (const [dKey, ds] of Object.entries(curStore.daySupports || {})) {
+      clearedSupports[dKey] = {
+        id: ds?.id || `support_${dKey}`,
+        date: ds?.date || dKey,
+        badges: [],
+        updatedBy: activePartner,
+        updatedAt: nowIso,
+      };
+    }
+    void commitStore(
+      {
+        ...curStore,
+        events: deletedEvents,
+        daySupports: clearedSupports,
+      },
+      true,
+      true
+    );
     showToast('🗑️ すべての予定・タスクを削除しました');
-  }, [commitStore, showToast, store]);
+  }, [activePartner, commitStore, showToast]);
 
   // 登録されているすべてのシフトデータ（残業・休出・バイト含む）を一括削除
   const handleClearAllShifts = useCallback(() => {
+    const curStore = latestStoreRef.current;
+    void saveLocalBackupSnapshot(curStore, 'シフト一括削除前', { force: true });
     const nowIso = new Date().toISOString();
     const deletedShifts: Record<string, ShiftEntry> = {};
-    for (const [id, s] of Object.entries(store.shifts)) {
+    for (const [id, s] of Object.entries(curStore.shifts)) {
       deletedShifts[id] = {
         ...s,
+        overtimeMinutes: 0,
         overtimeHours: 0,
+        overtimeStartTime: undefined,
+        overtimeEndTime: undefined,
+        isTentativeOvertime: false,
+        overtimeStatus: 'confirmed',
+        holidayWorkMinutes: 0,
         holidayWorkHours: 0,
         isHolidayWork: false,
+        isTentativeHolidayWork: false,
+        holidayWorkStatus: 'confirmed',
         subStampId: undefined,
         subCustomLabel: undefined,
+        subStartTime: undefined,
+        subEndTime: undefined,
         updatedAt: nowIso,
         deletedAt: nowIso,
       };
     }
-    commitStore({
-      ...store,
-      shifts: deletedShifts,
-    });
+    void commitStore(
+      {
+        ...curStore,
+        shifts: deletedShifts,
+      },
+      true,
+      true
+    );
     showToast('🗑️ すべてのシフトデータを削除しました');
-  }, [commitStore, showToast, store]);
+  }, [commitStore, showToast]);
 
   // 予定データ＋シフトデータを両方すべて一括削除
   const handleClearAllData = useCallback(() => {
+    const curStore = latestStoreRef.current;
+    void saveLocalBackupSnapshot(curStore, '全データ削除前', { force: true });
     const nowIso = new Date().toISOString();
     const deletedEvents: Record<string, ScheduleEvent> = {};
-    for (const [id, ev] of Object.entries(store.events)) {
+    for (const [id, ev] of Object.entries(curStore.events)) {
       deletedEvents[id] = {
         ...ev,
         updatedAt: nowIso,
@@ -1264,26 +1764,50 @@ export const App: React.FC = () => {
       };
     }
     const deletedShifts: Record<string, ShiftEntry> = {};
-    for (const [id, s] of Object.entries(store.shifts)) {
+    for (const [id, s] of Object.entries(curStore.shifts)) {
       deletedShifts[id] = {
         ...s,
+        overtimeMinutes: 0,
         overtimeHours: 0,
+        overtimeStartTime: undefined,
+        overtimeEndTime: undefined,
+        isTentativeOvertime: false,
+        overtimeStatus: 'confirmed',
+        holidayWorkMinutes: 0,
         holidayWorkHours: 0,
         isHolidayWork: false,
+        isTentativeHolidayWork: false,
+        holidayWorkStatus: 'confirmed',
         subStampId: undefined,
         subCustomLabel: undefined,
+        subStartTime: undefined,
+        subEndTime: undefined,
         updatedAt: nowIso,
         deletedAt: nowIso,
       };
     }
-    commitStore({
-      ...store,
-      shifts: deletedShifts,
-      events: deletedEvents,
-      daySupports: {},
-    });
+    const clearedSupports: CalendarDataStore['daySupports'] = {};
+    for (const [dKey, ds] of Object.entries(curStore.daySupports || {})) {
+      clearedSupports[dKey] = {
+        id: ds?.id || `support_${dKey}`,
+        date: ds?.date || dKey,
+        badges: [],
+        updatedBy: activePartner,
+        updatedAt: nowIso,
+      };
+    }
+    void commitStore(
+      {
+        ...curStore,
+        shifts: deletedShifts,
+        events: deletedEvents,
+        daySupports: clearedSupports,
+      },
+      true,
+      true
+    );
     showToast('🗑️ 予定データとシフトデータをすべて削除しました');
-  }, [commitStore, showToast, store]);
+  }, [activePartner, commitStore, showToast]);
 
   // 操作中パートナーの切り替え（🐻夫 ⇔ 🐰妻）
   const handleToggleActivePartner = useCallback(
@@ -1291,22 +1815,23 @@ export const App: React.FC = () => {
       setActivePartner(partnerId);
       setActivePartnerId(partnerId);
       setStampDrawerTab(partnerId === 'partnerB' ? 'partnerB_shift' : 'partnerA_shift');
-      const p = store.metadata.partners[partnerId];
+      const p = latestStoreRef.current.metadata.partners[partnerId];
       showToast(`${p.avatar} ${p.name}として操作中に切り替えました`);
     },
-    [showToast, store.metadata.partners]
+    [showToast]
   );
 
   // 自分の最終確認日時（既読ステータス）を「たった今」に更新
   const handleMarkSeenNow = useCallback(() => {
+    const curStore = latestStoreRef.current;
     const nowIso = new Date().toISOString();
-    const currentPartnerProfile = store.metadata.partners[activePartner];
+    const currentPartnerProfile = curStore.metadata.partners[activePartner];
     const nextStore: CalendarDataStore = {
-      ...store,
+      ...curStore,
       metadata: {
-        ...store.metadata,
+        ...curStore.metadata,
         partners: {
-          ...store.metadata.partners,
+          ...curStore.metadata.partners,
           [activePartner]: {
             ...currentPartnerProfile,
             lastSeenAt: nowIso,
@@ -1315,31 +1840,29 @@ export const App: React.FC = () => {
         updatedAt: nowIso,
       },
     };
-    commitStore(nextStore);
+    void commitStore(nextStore);
     showToast(
       `✅ ${currentPartnerProfile.avatar}${currentPartnerProfile.name}の最終確認時刻を更新しました！`
     );
-  }, [activePartner, commitStore, showToast, store]);
+  }, [activePartner, commitStore, showToast]);
 
   // 今月の「✨ふたり休日一致」の日付リストを自動検出
   const matchedHolidays = useMemo(() => {
     const stampMap = new Map<string, StampPreset>();
     for (const s of store.stamps) stampMap.set(s.id, s);
 
-    const isHol = (shift?: ShiftEntry) => {
-      if (!shift || shift.deletedAt) return false;
-      const st = stampMap.get(shift.stampId);
-      if (!st) return false;
-      return Boolean(st.isHoliday || /休|有休|公休|夏休|冬休/.test(st.label));
-    };
-
     const daysInMonth = new Date(year, month, 0).getDate();
     const matched: string[] = [];
     for (let d = 1; d <= daysInMonth; d++) {
       const dateStr = `${year}-${String(month).padStart(2, '0')}-${String(d).padStart(2, '0')}`;
-      const sA = store.shifts[`${dateStr}_partnerA`];
-      const sB = store.shifts[`${dateStr}_partnerB`];
-      if (isHol(sA) && isHol(sB)) {
+      const rawA = store.shifts[`${dateStr}_partnerA`];
+      const rawB = store.shifts[`${dateStr}_partnerB`];
+      const sA = rawA && !rawA.deletedAt ? rawA : undefined;
+      const sB = rawB && !rawB.deletedAt ? rawB : undefined;
+      if (
+        isShiftConsideredHoliday(sA, sA ? stampMap.get(sA.stampId) : undefined) &&
+        isShiftConsideredHoliday(sB, sB ? stampMap.get(sB.stampId) : undefined)
+      ) {
         matched.push(dateStr);
       }
     }
@@ -1442,6 +1965,8 @@ export const App: React.FC = () => {
     }
     for (const ev of Object.values(store.events)) {
       if (ev.deletedAt) continue;
+      // 🔒 個人限定予定・タスクは相手に見えないため相手の未確認件数に含めない
+      if (getEffectivePrivateFor(ev)) continue;
       if (ev.createdBy === activePartner && (Date.parse(ev.updatedAt) || 0) > otherSeenMs) {
         count++;
       }
@@ -1457,8 +1982,8 @@ export const App: React.FC = () => {
 
     for (const ev of Object.values(store.events || {})) {
       if (!ev || ev.deletedAt) continue;
-      // 🔒 操作者限定プライベート予定：他人の秘密予定は新着カウントにも含めない
-      if (ev.privateFor && ev.privateFor !== activePartner) continue;
+      // 🔒 操作者限定プライベート予定＆個人タスク：他人の秘密予定・タスクは新着カウントにも含めない
+      if (!isEventVisibleToPartner(ev, activePartner)) continue;
       if (ev.createdBy === otherId && (Date.parse(ev.updatedAt || ev.createdAt) || 0) > mySeenMs) {
         count++;
       }
@@ -1472,86 +1997,170 @@ export const App: React.FC = () => {
     return count;
   }, [activePartner, store.events, store.metadata.partners, store.shifts]);
 
+  const handleTriggerGoogleCalendarSync = useCallback(
+    async (configOverride?: GoogleCalendarSyncConfig): Promise<string> => {
+      const curStore = latestStoreRef.current;
+      const cfg = configOverride
+        ? configOverride
+        : loadGoogleCalendarSyncConfig(
+            curStore.metadata?.googleCalendarSyncConfig || gcalSyncConfig
+          );
+      beginSync();
+      try {
+        void saveLocalBackupSnapshot(curStore, 'Google手動同期前', {
+          minIntervalMs: 10 * 60 * 1000,
+        });
+        const gcalRes = await syncWithGoogleCalendar(curStore, cfg, activePartner);
+        let workingStore = mergeCalendarStores(latestStoreRef.current, gcalRes.nextStore);
+        setStore(workingStore);
+        if (workingStore.metadata?.googleCalendarSyncConfig) {
+          const mergedGcalCfg = loadGoogleCalendarSyncConfig(
+            workingStore.metadata.googleCalendarSyncConfig
+          );
+          setGcalSyncConfig(mergedGcalCfg);
+          saveGoogleCalendarSyncConfig(mergedGcalCfg);
+        }
+        await saveLocalStore(workingStore, sessionPassword || undefined);
+
+        // 夫婦クラウド（GitHub）が有効なら、Gemini・Googleカレンダー・Googleタスクから取り込んだデータも即同期
+        if (syncConfig.enabled && syncConfig.githubToken) {
+          try {
+            const { mergedStore } = await syncWithGitHub(
+              workingStore,
+              syncConfig,
+              sessionPassword
+            );
+            workingStore = mergeCalendarStores(latestStoreRef.current, mergedStore);
+            setStore(workingStore);
+            if (workingStore.metadata?.googleCalendarSyncConfig) {
+              const mergedGcalCfg = loadGoogleCalendarSyncConfig(
+                workingStore.metadata.googleCalendarSyncConfig
+              );
+              setGcalSyncConfig(mergedGcalCfg);
+              saveGoogleCalendarSyncConfig(mergedGcalCfg);
+            }
+            await saveLocalStore(workingStore, sessionPassword || undefined);
+          } catch {
+            // ignore github error if gcal succeeded
+          }
+        }
+
+        showToast(gcalRes.statusMessage);
+        return gcalRes.statusMessage;
+      } catch (err) {
+        const msg =
+          err instanceof Error
+            ? err.message
+            : 'Googleカレンダー・Googleタスク同期中にエラーが発生しました';
+        showToast(msg);
+        throw err;
+      } finally {
+        endSync();
+      }
+    },
+    [activePartner, beginSync, endSync, gcalSyncConfig, sessionPassword, setStore, showToast, syncConfig]
+  );
+
   const handleTriggerCloudSync = useCallback(
     async (configOverride?: CloudSyncConfig, passwordOverride?: string) => {
       const cfg = configOverride || syncConfig;
       const pass = passwordOverride || sessionPassword;
-      setIsSyncing(true);
+      beginSync();
       try {
-        const { mergedStore, statusMessage } = await syncWithGitHub(store, cfg, pass);
-        const preservedWelcome =
-          store.metadata?.welcomeImageConfig?.dataUrl
-            ? store.metadata.welcomeImageConfig
-            : mergedStore.metadata?.welcomeImageConfig;
-        setStore({
-          ...mergedStore,
-          metadata: {
-            ...mergedStore.metadata,
-            welcomeImageConfig: preservedWelcome || mergedStore.metadata?.welcomeImageConfig,
-          },
+        let workingStore = latestStoreRef.current;
+        void saveLocalBackupSnapshot(workingStore, 'クラウド同期前', {
+          minIntervalMs: 10 * 60 * 1000,
         });
-        showToast(statusMessage);
+        let gcalMsg = '';
+        const currentGcalCfg = loadGoogleCalendarSyncConfig(
+          workingStore.metadata?.googleCalendarSyncConfig || gcalSyncConfig
+        );
+
+        // Googleカレンダー双方向同期がONなら同時に双方向同期
+        if (
+          currentGcalCfg?.enabled &&
+          (currentGcalCfg.partnerAGasUrl || currentGcalCfg.partnerBGasUrl)
+        ) {
+          try {
+            const gcalRes = await syncWithGoogleCalendar(
+              workingStore,
+              currentGcalCfg,
+              activePartner
+            );
+            workingStore = mergeCalendarStores(latestStoreRef.current, gcalRes.nextStore);
+            if (
+              gcalRes.importedCount > 0 ||
+              gcalRes.updatedCount > 0 ||
+              gcalRes.pushedCount > 0
+            ) {
+              gcalMsg = `（Google: 取込${gcalRes.importedCount + gcalRes.updatedCount}件/送信${gcalRes.pushedCount}件）`;
+            }
+          } catch {
+            // ignore gcal error during manual cloud sync
+          }
+        }
+
+        const { mergedStore, statusMessage } = await syncWithGitHub(
+          workingStore,
+          cfg,
+          pass
+        );
+        const baseLatest = mergeCalendarStores(latestStoreRef.current, workingStore);
+        const finalStore = mergeCalendarStores(baseLatest, mergedStore);
+        setStore(finalStore);
+        if (finalStore.metadata?.googleCalendarSyncConfig) {
+          const mergedGcalCfg = loadGoogleCalendarSyncConfig(
+            finalStore.metadata.googleCalendarSyncConfig
+          );
+          setGcalSyncConfig(mergedGcalCfg);
+          saveGoogleCalendarSyncConfig(mergedGcalCfg);
+        }
+        await saveLocalStore(finalStore, pass || undefined);
+        showToast(`${statusMessage}${gcalMsg}`);
       } catch (err) {
         showToast(err instanceof Error ? err.message : '同期エラーが発生しました');
         throw err;
       } finally {
-        setIsSyncing(false);
+        endSync();
       }
     },
-    [sessionPassword, showToast, store, syncConfig]
+    [activePartner, beginSync, endSync, gcalSyncConfig, sessionPassword, setStore, showToast, syncConfig]
   );
 
-  // スマホでアプリ画面を開き直した時（フォーカス復帰時）に自動でクラウド同期
+  // 3分おきの定期チェックで、夫婦クラウド＆Googleカレンダー/Googleタスクを安全に直列自動同期
   useEffect(() => {
-    if (!isLoaded || !syncConfig.enabled || !syncConfig.githubToken) return;
-    const onFocus = () => {
-      syncWithGitHub(store, syncConfig, sessionPassword)
-        .then(({ mergedStore }) => {
-          const preservedWelcome =
-            store.metadata?.welcomeImageConfig?.dataUrl
-              ? store.metadata.welcomeImageConfig
-              : mergedStore.metadata?.welcomeImageConfig;
-          setStore({
-            ...mergedStore,
-            metadata: {
-              ...mergedStore.metadata,
-              welcomeImageConfig: preservedWelcome || mergedStore.metadata?.welcomeImageConfig,
-            },
-          });
-        })
-        .catch(() => {});
+    if (!isLoaded) return;
+
+    const runBackgroundSync = () => {
+      void runSerializedGoogleSync();
+      void runSerializedCloudSync();
     };
-    window.addEventListener('focus', onFocus);
-    return () => window.removeEventListener('focus', onFocus);
-  }, [isLoaded, sessionPassword, store, syncConfig]);
+
+    const intervalId = window.setInterval(runBackgroundSync, 180_000);
+    return () => {
+      window.clearInterval(intervalId);
+    };
+  }, [isLoaded, runSerializedCloudSync, runSerializedGoogleSync]);
 
   const handlePrevMonth = useCallback(() => {
-    setMonth((m) => {
-      let ny = year;
-      let nm = m - 1;
-      if (m === 1) {
-        ny = year - 1;
-        nm = 12;
-        setYear(ny);
-      }
-      setSelectedDate(`${ny}-${String(nm).padStart(2, '0')}-01`);
-      return nm;
-    });
-  }, [year]);
+    const { year: curY, month: curM } = yearMonthRef.current;
+    const ny = curM === 1 ? curY - 1 : curY;
+    const nm = curM === 1 ? 12 : curM - 1;
+    yearMonthRef.current = { year: ny, month: nm };
+    setYear(ny);
+    setMonth(nm);
+    setSelectedDate(`${ny}-${String(nm).padStart(2, '0')}-01`);
+  }, [setSelectedDate]);
 
   const handleNextMonth = useCallback(() => {
-    setMonth((m) => {
-      let ny = year;
-      let nm = m + 1;
-      if (m === 12) {
-        ny = year + 1;
-        nm = 1;
-        setYear(ny);
-      }
-      setSelectedDate(`${ny}-${String(nm).padStart(2, '0')}-01`);
-      return nm;
-    });
-  }, [year]);
+    const { year: curY, month: curM } = yearMonthRef.current;
+    const ny = curM === 12 ? curY + 1 : curY;
+    const nm = curM === 12 ? 1 : curM + 1;
+    yearMonthRef.current = { year: ny, month: nm };
+    setYear(ny);
+    setMonth(nm);
+    setSelectedDate(`${ny}-${String(nm).padStart(2, '0')}-01`);
+  }, [setSelectedDate]);
 
   if (!isLoaded) {
     return (
@@ -1657,7 +2266,8 @@ export const App: React.FC = () => {
             onTriggerSync={() => handleTriggerCloudSync()}
             onOpenSettings={openSettingsModal}
             onOpenWidgetHome={() => {
-              closeNavLayer(() => setIsWidgetMode(true));
+              setIsWidgetMode(true);
+              pushNavLayer('widget');
             }}
             onOpenShiftExport={() => openShiftExportModal(activePartner)}
             onOpenWelcomeImage={openWelcomeModal}
@@ -1667,7 +2277,7 @@ export const App: React.FC = () => {
             onOpenPartnerEvents={openPartnerEventsModal}
           />
 
-          {/* 🌟 その日の終わりに実残業時間をそっちから確認してワンタップ確定させるお疲れさまカード */}
+          {/* 🌟 翌日以降にアプリを開いたときに実残業・休出時間をワンタップ確定させるお疲れさまカード */}
           <ConfirmOvertimeCard
             activePartner={activePartner}
             metadata={store.metadata}
@@ -1691,6 +2301,7 @@ export const App: React.FC = () => {
               onCellSingleTap={handleCellSingleTap}
               onCellDoubleTap={(dateStr) => openDayDetailModal(dateStr, false)}
               onQuickAddForSelectedDate={() => handleQuickAddForDate(selectedDate)}
+              onDeleteEvent={handleDeleteEvent}
               onSwipePrevMonth={handlePrevMonth}
               onSwipeNextMonth={handleNextMonth}
             />
@@ -1716,14 +2327,15 @@ export const App: React.FC = () => {
             autoAdvance={autoAdvance}
             onToggleAutoAdvance={setAutoAdvance}
             onApplyShiftAndAdvance={(stamp, targetPartner) =>
-              handleSetShiftAndAdvance(selectedDate, targetPartner, stamp, autoAdvance)
+              handleSetShiftAndAdvance(selectedDateRef.current, targetPartner, stamp, autoAdvance)
             }
             onClearShiftAndAdvance={(targetPartner) =>
-              handleSetShiftAndAdvance(selectedDate, targetPartner, null, autoAdvance)
+              handleSetShiftAndAdvance(selectedDateRef.current, targetPartner, null, autoAdvance)
             }
             onUpdateShiftDetailsOnSelectedDate={(targetPartner, patch) => {
-              handleUpdateShiftDetails(selectedDate, targetPartner, patch);
-              const [, m, d] = selectedDate.split('-').map(Number);
+              const curDate = selectedDateRef.current;
+              handleUpdateShiftDetails(curDate, targetPartner, patch);
+              const [, m, d] = curDate.split('-').map(Number);
               showToast(`✨ ${m}/${d} のシフト詳細（バイト・残業）を更新しました`);
             }}
             currentShiftOnSelectedDate={currentShiftOnSelectedDate}
@@ -1740,9 +2352,22 @@ export const App: React.FC = () => {
             onOpenVoiceModal={() => openVoiceModal(selectedDate)}
             onOpenImageOcrModal={openImageOcrModal}
             onOpenWidgetModal={() => {
-              closeNavLayer(() => setIsWidgetMode(true));
+              if (stampDrawerOpenRef.current) {
+                setStampDrawerOpen(false);
+                setIsWidgetMode(true);
+                replaceNavLayer('widget');
+              } else {
+                setIsWidgetMode(true);
+                pushNavLayer('widget');
+              }
             }}
             onOpenTaskManager={openTaskManagerModal}
+            onOpenShoppingList={openShoppingListModal}
+            shoppingUnboughtCount={
+              Object.values(store.events).filter(
+                (ev) => ev && !ev.deletedAt && Boolean(ev.isShoppingItem) && !ev.isCompleted
+              ).length
+            }
             onOpenShiftExport={() => openShiftExportModal(currentDrawerPartner)}
             metadata={store.metadata}
             activePartner={activePartner}
@@ -1753,6 +2378,8 @@ export const App: React.FC = () => {
       {/* 日付詳細＆シフト・予定・タスクモーダル */}
       {dayDetailOpen && (
         <ErrorBoundary
+          resetKey={selectedDate}
+          isModal
           fallbackTitle={`${selectedDate} の予定・シフト表示中に一時的なエラーが発生しました`}
           onReset={() =>
             closeNavLayer(() => {
@@ -1796,12 +2423,16 @@ export const App: React.FC = () => {
           metadata={store.metadata}
           onClose={() => closeNavLayer(() => setCategoryManagerOpen(false))}
           onUpdateCategories={(nextCats) => {
-            commitStore({
-              ...store,
+            const curStore = latestStoreRef.current;
+            const nowIso = new Date().toISOString();
+            void commitStore({
+              ...curStore,
               categories: nextCats,
+              categoriesUpdatedAt: nowIso,
             });
             if (
               filterCategory !== 'all' &&
+              filterCategory !== 'private' &&
               !nextCats.some((c) => c.id === filterCategory)
             ) {
               setFilterCategory('all');
@@ -1819,9 +2450,12 @@ export const App: React.FC = () => {
           metadata={store.metadata}
           onClose={() => closeNavLayer(() => setShiftManagerOpen(false))}
           onUpdateStamps={(nextStamps) => {
-            commitStore({
-              ...store,
+            const curStore = latestStoreRef.current;
+            const nowIso = new Date().toISOString();
+            void commitStore({
+              ...curStore,
               stamps: nextStamps,
+              stampsUpdatedAt: nowIso,
             });
             showToast('勤務リストを更新しました🎨');
           }}
@@ -1860,8 +2494,9 @@ export const App: React.FC = () => {
           store={store}
           onClose={() => closeNavLayer(() => setWidgetGuideOpen(false))}
           onOpenWidgetPreview={() => {
-            closeNavLayer(() => setWidgetGuideOpen(false));
+            setWidgetGuideOpen(false);
             setIsWidgetMode(true);
+            replaceNavLayer('widget');
           }}
         />
       )}
@@ -1872,49 +2507,74 @@ export const App: React.FC = () => {
           store={store}
           activePartner={activePartner}
           syncConfig={syncConfig}
+          gcalSyncConfig={loadGoogleCalendarSyncConfig(
+            store.metadata?.googleCalendarSyncConfig || gcalSyncConfig
+          )}
           currentPassword={sessionPassword}
           onClose={() => closeNavLayer(() => setSettingsOpen(false))}
           onUpdateSyncConfig={(nextCfg) => {
             setSyncConfig(nextCfg);
             saveSyncConfig(nextCfg);
           }}
+          onUpdateGcalSyncConfig={(nextGcalCfg) => {
+            setGcalSyncConfig(nextGcalCfg);
+            saveGoogleCalendarSyncConfig(nextGcalCfg);
+            const curStore = latestStoreRef.current;
+            const nowIso = new Date().toISOString();
+            void commitStore({
+              ...curStore,
+              metadata: {
+                ...curStore.metadata,
+                googleCalendarSyncConfig: nextGcalCfg,
+                updatedAt: nowIso,
+              },
+            });
+          }}
+          onTriggerGoogleCalendarSync={handleTriggerGoogleCalendarSync}
           onUpdatePassword={async (newPass) => {
             setSessionPassword(newPass);
-            await saveLocalStore(store, newPass);
+            await saveLocalStore(latestStoreRef.current, newPass);
           }}
           onTriggerCloudSync={handleTriggerCloudSync}
-          onMergeRemoteStore={(remoteStore, message) => {
-            const merged = mergeCalendarStores(store, remoteStore);
-            commitStore(merged, false);
+          onMergeRemoteStore={async (remoteStore, message) => {
+            await saveLocalBackupSnapshot(latestStoreRef.current, '復元前自動', { force: true });
+            const restored = buildRestoredStoreFromBackup(latestStoreRef.current, remoteStore);
+            void commitStore(restored, true, true);
             showToast(message);
           }}
           onImportEvents={(events) => {
-            const nextEvents = { ...store.events };
+            const curStore = latestStoreRef.current;
+            const nextEvents = { ...curStore.events };
             for (const ev of events) {
               nextEvents[ev.id] = ev;
             }
-            commitStore({
-              ...store,
-              events: nextEvents,
-            });
+            void commitStore(
+              {
+                ...curStore,
+                events: nextEvents,
+              },
+              true,
+              true
+            );
           }}
           onClearAllEvents={handleClearAllEvents}
           onClearAllShifts={handleClearAllShifts}
           onClearAllData={handleClearAllData}
           onUpdatePartnerProfiles={(nameA, avatarA, nameB, avatarB) => {
+            const curStore = latestStoreRef.current;
             const nowIso = new Date().toISOString();
-            commitStore({
-              ...store,
+            void commitStore({
+              ...curStore,
               metadata: {
-                ...store.metadata,
+                ...curStore.metadata,
                 partners: {
                   partnerA: {
-                    ...store.metadata.partners.partnerA,
+                    ...curStore.metadata.partners.partnerA,
                     name: nameA,
                     avatar: avatarA,
                   },
                   partnerB: {
-                    ...store.metadata.partners.partnerB,
+                    ...curStore.metadata.partners.partnerB,
                     name: nameB,
                     avatar: avatarB,
                   },
@@ -1924,17 +2584,23 @@ export const App: React.FC = () => {
             });
           }}
           onUpdateWelcomeImageConfig={async (newCfg) => {
-            await saveDedicatedWelcomePhoto(newCfg);
-            const nextStore: CalendarDataStore = {
-              ...store,
-              metadata: {
-                ...store.metadata,
-                welcomeImageConfig: newCfg,
-                updatedAt: new Date().toISOString(),
-              },
-              updatedAt: new Date().toISOString(),
+            const nowIso = new Date().toISOString();
+            const stampedCfg: WelcomeImageConfig = {
+              ...newCfg,
+              updatedAt: nowIso,
             };
-            commitStore(nextStore);
+            await saveDedicatedWelcomePhoto(stampedCfg);
+            const curStore = latestStoreRef.current;
+            const nextStore: CalendarDataStore = {
+              ...curStore,
+              metadata: {
+                ...curStore.metadata,
+                welcomeImageConfig: stampedCfg,
+                updatedAt: nowIso,
+              },
+              updatedAt: nowIso,
+            };
+            void commitStore(nextStore);
             showToast('📸 お気に入り写真設定を保存しました✨');
           }}
           onPreviewWelcomeImage={(cfg) => {
@@ -1943,7 +2609,11 @@ export const App: React.FC = () => {
             pushNavLayer('welcomeModal');
           }}
           isShared={Boolean(savedSharedKeyword)}
-          onOpenSharedKeywordModal={openSharedKeywordModal}
+          onOpenSharedKeywordModal={() => {
+            setSettingsOpen(false);
+            setSharedKeywordModalOpen(true);
+            replaceNavLayer('sharedKeyword');
+          }}
           onUnshareCalendar={handleUnshareCalendar}
         />
       )}
@@ -1959,17 +2629,73 @@ export const App: React.FC = () => {
         />
       )}
 
-      {/* ✅ ふたりタスク管理モーダル（タスク専用カレンダー ＆ Googleタスク連携 ＆ 端末別通知） */}
+      {/* ✅ 個人タスクカレンダー＆事務所勤務タスク一覧モーダル（Googleタスク自動連係・自分専用） */}
       {taskManagerOpen && (
         <TaskManagerModal
           events={store.events}
+          shifts={store.shifts}
+          stamps={store.stamps}
+          initialSelectedDate={selectedDate}
           activePartner={activePartner}
           metadata={store.metadata}
           categories={activeCategories}
           onClose={() => closeNavLayer(() => setTaskManagerOpen(false))}
           onSaveEvent={handleSaveEvent}
+          onSaveEvents={handleSaveEvents}
           onDeleteEvent={handleDeleteEvent}
           onToggleTaskComplete={handleToggleTaskComplete}
+          onSyncGoogleTasks={() => {
+            void handleTriggerGoogleCalendarSync();
+          }}
+          onOpenShoppingList={() => {
+            setTaskManagerOpen(false);
+            setShoppingListOpen(true);
+            replaceNavLayer('shoppingList');
+          }}
+          isSyncing={isSyncing}
+        />
+      )}
+
+      {/* 🛒 ふたりの買い物・ほしい物リストモーダル（Gemini / Google ToDoリスト自動双方向同期） */}
+      {shoppingListOpen && (
+        <ShoppingListModal
+          events={store.events}
+          activePartner={activePartner}
+          metadata={store.metadata}
+          onClose={() => closeNavLayer(() => setShoppingListOpen(false))}
+          onSaveEvent={handleSaveEvent}
+          onSaveEvents={handleSaveEvents}
+          onDeleteEvent={handleDeleteEvent}
+          onClearBoughtItems={(ids) => {
+            if (ids.length === 0) return;
+            if (!window.confirm(`購入済みの ${ids.length} 件をリストからまとめて消去しますか？`)) {
+              return;
+            }
+            const curStore = latestStoreRef.current;
+            const nowIso = new Date().toISOString();
+            const nextEvents = { ...curStore.events };
+            for (const id of ids) {
+              if (nextEvents[id]) {
+                nextEvents[id] = {
+                  ...nextEvents[id],
+                  deletedAt: nowIso,
+                  updatedAt: nowIso,
+                };
+              }
+            }
+            void commitStore({ ...curStore, events: nextEvents }, true, true);
+            showToast(`🧹 購入済み ${ids.length} 件を消去しました✨`);
+          }}
+          onToggleTaskComplete={handleToggleTaskComplete}
+          onSyncGoogleTasks={() => {
+            void handleTriggerGoogleCalendarSync();
+          }}
+          onOpenTaskManager={() => {
+            setShoppingListOpen(false);
+            setTaskManagerOpen(true);
+            replaceNavLayer('taskManager');
+          }}
+          isSyncing={isSyncing}
         />
       )}
 
@@ -1977,6 +2703,8 @@ export const App: React.FC = () => {
       {welcomeModalOpen && (
         <WelcomeImageModal
           store={store}
+          activePartner={activePartner}
+          isPreview={Boolean(welcomePreviewConfig)}
           config={
             welcomePreviewConfig ||
             store.metadata?.welcomeImageConfig || {
@@ -1992,26 +2720,32 @@ export const App: React.FC = () => {
               setWelcomePreviewConfig(null);
             })
           }
-          onOpenSettings={() =>
-            closeNavLayer(() => {
-              setWelcomeModalOpen(false);
-              setWelcomePreviewConfig(null);
-              openSettingsModal();
-            })
-          }
-          onUpdateConfig={async (newCfg) => {
-            await saveDedicatedWelcomePhoto(newCfg);
-            const nextStore: CalendarDataStore = {
-              ...store,
-              metadata: {
-                ...store.metadata,
-                welcomeImageConfig: newCfg,
-                updatedAt: new Date().toISOString(),
-              },
-              updatedAt: new Date().toISOString(),
-            };
-            commitStore(nextStore);
+          onOpenSettings={() => {
+            setWelcomeModalOpen(false);
+            setWelcomePreviewConfig(null);
+            setSettingsOpen(true);
+            replaceNavLayer('settings');
           }}
+          onUpdateConfig={async (newCfg) => {
+            const nowIso = new Date().toISOString();
+            const stampedCfg: WelcomeImageConfig = {
+              ...newCfg,
+              updatedAt: nowIso,
+            };
+            await saveDedicatedWelcomePhoto(stampedCfg);
+            const curStore = latestStoreRef.current;
+            const nextStore: CalendarDataStore = {
+              ...curStore,
+              metadata: {
+                ...curStore.metadata,
+                welcomeImageConfig: stampedCfg,
+                updatedAt: nowIso,
+              },
+              updatedAt: nowIso,
+            };
+            void commitStore(nextStore);
+          }}
+          onToggleTaskComplete={handleToggleTaskComplete}
         />
       )}
 
@@ -2032,7 +2766,14 @@ export const App: React.FC = () => {
           activePartner={activePartner}
           onMarkSeenNow={handleMarkSeenNow}
           onSelectDate={(dateStr) => {
-            openDayDetailModal(dateStr, false);
+            setPartnerEventsModalOpen(false);
+            setSelectedDate(dateStr);
+            const [ny, nm] = dateStr.split('-').map(Number);
+            setYear(ny);
+            setMonth(nm);
+            setOpenEventFormDirectly(false);
+            setDayDetailOpen(true);
+            replaceNavLayer('dayDetail');
           }}
         />
       )}

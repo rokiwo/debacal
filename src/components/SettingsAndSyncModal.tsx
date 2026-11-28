@@ -1,4 +1,4 @@
-import React, { useRef, useState } from 'react';
+import React, { useEffect, useRef, useState } from 'react';
 import {
   X,
   Cloud,
@@ -16,31 +16,56 @@ import {
   Camera,
   Eye,
   Trash2,
+  History,
+  RotateCcw,
+  ChevronDown,
 } from 'lucide-react';
 import {
   CalendarCategoryId,
   CalendarDataStore,
   CloudSyncConfig,
   EncryptedPayload,
+  GoogleCalendarSyncConfig,
   PartnerId,
   ScheduleEvent,
   WelcomeImageConfig,
 } from '../types/calendar';
 import { decryptCalendarStore, encryptCalendarStore } from '../utils/crypto';
 import { exportToIcs, IcsExportTarget, parseIcsEvents } from '../utils/ical';
-import { generatePartnerNotificationIcs, openOrShareIcsOnDevice } from '../utils/googleCalendar';
-import { createNewSecretGist } from '../utils/storage';
+import {
+  generatePartnerNotificationIcs,
+  getGoogleAppsScriptTemplateCode,
+  openOrShareIcsOnDevice,
+  testGoogleCalendarGasConnection,
+} from '../utils/googleCalendar';
+import {
+  CloudBackupRevision,
+  LocalBackupSnapshot,
+  countActiveStoreItems,
+  createNewSecretGist,
+  deleteLocalBackupSnapshot,
+  fetchCloudBackupRevisions,
+  getRecent3DaysLatestBackups,
+  loadCloudBackupRevision,
+  loadLocalBackupSnapshots,
+  saveLocalBackupSnapshot,
+} from '../utils/storage';
+import { getLocalTodayStr } from '../utils/presets';
+import { getDefaultCloudCredentials } from '../utils/defaultCloud';
 
 interface SettingsAndSyncModalProps {
   store: CalendarDataStore;
   activePartner: PartnerId;
   syncConfig: CloudSyncConfig;
+  gcalSyncConfig: GoogleCalendarSyncConfig;
   currentPassword: string;
   onClose: () => void;
   onUpdateSyncConfig: (config: CloudSyncConfig) => void;
+  onUpdateGcalSyncConfig: (config: GoogleCalendarSyncConfig) => void;
+  onTriggerGoogleCalendarSync: (configOverride?: GoogleCalendarSyncConfig) => Promise<string>;
   onUpdatePassword: (newPassword: string) => Promise<void>;
   onTriggerCloudSync: (configOverride?: CloudSyncConfig, passwordOverride?: string) => Promise<void>;
-  onMergeRemoteStore: (remoteStore: CalendarDataStore, message: string) => void;
+  onMergeRemoteStore: (remoteStore: CalendarDataStore, message: string) => void | Promise<void>;
   onImportEvents: (events: ScheduleEvent[]) => void;
   onClearAllEvents: () => void;
   onClearAllShifts: () => void;
@@ -66,9 +91,12 @@ export const SettingsAndSyncModal: React.FC<SettingsAndSyncModalProps> = ({
   store,
   activePartner,
   syncConfig,
+  gcalSyncConfig,
   currentPassword,
   onClose,
   onUpdateSyncConfig,
+  onUpdateGcalSyncConfig,
+  onTriggerGoogleCalendarSync,
   onUpdatePassword,
   onTriggerCloudSync,
   onMergeRemoteStore,
@@ -83,14 +111,143 @@ export const SettingsAndSyncModal: React.FC<SettingsAndSyncModalProps> = ({
   onOpenSharedKeywordModal,
   onUnshareCalendar,
 }) => {
-  const [activeTab, setActiveTab] = useState<SettingsTab>('sync');
+  const [activeTab, setActiveTab] = useState<SettingsTab>('ical_backup');
+
+  // Googleカレンダー双方向・Gemini自動同期フォーム状態
+  const [gcalEnabled, setGcalEnabled] = useState<boolean>(gcalSyncConfig.enabled ?? false);
+  const [gcalAutoSync, setGcalAutoSync] = useState<boolean>(gcalSyncConfig.autoSync ?? true);
+  const [gcalSyncShifts, setGcalSyncShifts] = useState<boolean>(gcalSyncConfig.syncShifts ?? true);
+  const [gcalSyncPartnerShifts, setGcalSyncPartnerShifts] = useState<boolean>(
+    gcalSyncConfig.syncPartnerShiftsToOwnCalendar ?? false
+  );
+  const [partnerAGasUrl, setPartnerAGasUrl] = useState<string>(gcalSyncConfig.partnerAGasUrl || '');
+  const [partnerACalendarId, setPartnerACalendarId] = useState<string>(
+    gcalSyncConfig.partnerACalendarId || 'primary'
+  );
+  const [partnerBGasUrl, setPartnerBGasUrl] = useState<string>(gcalSyncConfig.partnerBGasUrl || '');
+  const [partnerBCalendarId, setPartnerBCalendarId] = useState<string>(
+    gcalSyncConfig.partnerBCalendarId || 'primary'
+  );
+  const [sharedCalendarId, setSharedCalendarId] = useState<string>(
+    gcalSyncConfig.sharedCalendarId || ''
+  );
+  const [copiedGasCode, setCopiedGasCode] = useState<boolean>(false);
+  const [gcalBusy, setGcalBusy] = useState<boolean>(false);
+
+  const buildCurrentGcalConfig = (): GoogleCalendarSyncConfig => {
+    const rawGasB = partnerBGasUrl.trim();
+    const rawCalB = partnerBCalendarId.trim();
+    const isGasBEmail = Boolean(rawGasB && !rawGasB.startsWith('http') && rawGasB.includes('@'));
+    const effectiveGasB = isGasBEmail ? '' : rawGasB;
+    const effectiveCalB = isGasBEmail ? rawGasB : rawCalB || 'primary';
+
+    const hasAnyUrl = Boolean(partnerAGasUrl.trim() || effectiveGasB);
+    return {
+      enabled: gcalEnabled && hasAnyUrl,
+      autoSync: gcalAutoSync,
+      partnerAGasUrl: partnerAGasUrl.trim(),
+      partnerACalendarId: partnerACalendarId.trim() || 'primary',
+      partnerBGasUrl: effectiveGasB,
+      partnerBCalendarId: effectiveCalB,
+      sharedCalendarId: sharedCalendarId.trim(),
+      syncShifts: gcalSyncShifts,
+      syncPartnerShiftsToOwnCalendar: gcalSyncPartnerShifts,
+      syncRangePastDays: gcalSyncConfig.syncRangePastDays || 60,
+      syncRangeFutureDays: gcalSyncConfig.syncRangeFutureDays || 180,
+      lastGoogleSyncedAt: gcalSyncConfig.lastGoogleSyncedAt,
+      updatedAt: new Date().toISOString(),
+    };
+  };
+
+  const handleCopyGasScript = async () => {
+    try {
+      const code = getGoogleAppsScriptTemplateCode();
+      await navigator.clipboard.writeText(code);
+      setCopiedGasCode(true);
+      setTimeout(() => setCopiedGasCode(false), 3000);
+      setStatusMsg({
+        type: 'ok',
+        text: '📋 Googleカレンダー＆Gemini双方向同期用のGASコードをコピーしました！script.google.com に貼り付けてデプロイしてください✨',
+      });
+    } catch {
+      setStatusMsg({
+        type: 'err',
+        text: 'クリップボードへのコピーに失敗しました。ブラウザの権限をご確認ください。',
+      });
+    }
+  };
+
+  const handleTestGcalConnection = async (target: 'partnerA' | 'partnerB') => {
+    setStatusMsg(null);
+    const cfg = buildCurrentGcalConfig();
+    if (cfg.partnerBGasUrl !== partnerBGasUrl) setPartnerBGasUrl(cfg.partnerBGasUrl || '');
+    if (cfg.partnerBCalendarId !== partnerBCalendarId) setPartnerBCalendarId(cfg.partnerBCalendarId || 'primary');
+
+    const url = target === 'partnerA' ? cfg.partnerAGasUrl : (cfg.partnerBGasUrl || cfg.partnerAGasUrl);
+    const calId = target === 'partnerA' ? (cfg.partnerACalendarId || 'primary') : (cfg.partnerBCalendarId || 'primary');
+    if (!url) {
+      setStatusMsg({
+        type: 'err',
+        text: '先に GAS WebアプリURL（https://script.google.com/macros/s/.../exec）を入力してください',
+      });
+      return;
+    }
+    setGcalBusy(true);
+    try {
+      const res = await testGoogleCalendarGasConnection(url, calId);
+      setStatusMsg({
+        type: res.ok ? 'ok' : 'err',
+        text: res.ok
+          ? res.tasksSupported
+            ? `✅ Googleカレンダー「${res.calendarName || calId}」＆Googleタスクの接続に成功しました！✨`
+            : `✅ Googleカレンダー「${res.calendarName || calId}」に接続成功（⚠️ Googleタスク未連携: ${
+                res.tasksError ||
+                'GASの「サービス ＋」で「Tasks API」を追加し setupAndCheckAuth を実行・再デプロイしてください'
+              }）`
+          : `❌ 接続エラー: ${res.error || 'カレンダーの共有設定をご確認ください'}`,
+      });
+    } finally {
+      setGcalBusy(false);
+    }
+  };
+
+  const handleSaveAndSyncGcal = async () => {
+    setStatusMsg(null);
+    const nextCfg = buildCurrentGcalConfig();
+    const normalizedHasUrl = Boolean(nextCfg.partnerAGasUrl || nextCfg.partnerBGasUrl);
+    onUpdateGcalSyncConfig(nextCfg);
+
+    if (!nextCfg.enabled || !normalizedHasUrl) {
+      setStatusMsg({
+        type: 'ok',
+        text: 'Googleカレンダー連携設定を保存しました✨（自動同期を開始するにはGAS WebアプリURLの入力と自動同期ONが必要です）',
+      });
+      return;
+    }
+
+    setGcalBusy(true);
+    try {
+      const msg = await onTriggerGoogleCalendarSync(nextCfg);
+      setStatusMsg({
+        type: 'ok',
+        text: msg,
+      });
+    } catch (err) {
+      setStatusMsg({
+        type: 'err',
+        text: err instanceof Error ? err.message : 'Googleカレンダー同期中にエラーが発生しました',
+      });
+    } finally {
+      setGcalBusy(false);
+    }
+  };
 
   // クラウド同期フォーム状態
   const [mode, setMode] = useState<'gist' | 'repo'>(syncConfig.mode || 'gist');
   const [githubToken, setGithubToken] = useState(syncConfig.githubToken || '');
   const [gistId, setGistId] = useState(syncConfig.gistId || '');
   const [repoOwner, setRepoOwner] = useState(syncConfig.repoOwner || '');
-  const [repoName, setRepoName] = useState(syncConfig.repoName || 'debacal');
+  const [repoName, setRepoName] = useState(syncConfig.repoName || 'futari-calendar');
   const [repoBranch, setRepoBranch] = useState(syncConfig.repoBranch || 'main');
   const [repoFilePath, setRepoFilePath] = useState(
     syncConfig.repoFilePath || 'data/calendar-encrypted.json'
@@ -109,11 +266,18 @@ export const SettingsAndSyncModal: React.FC<SettingsAndSyncModalProps> = ({
   const initialWelcome = store.metadata.welcomeImageConfig || {
     enabled: true,
     dataUrl: '',
+    photos: [],
     message: '今日も一日お疲れ様💕',
     mode: 'always',
   };
   const [welcomeEnabled, setWelcomeEnabled] = useState(initialWelcome.enabled);
-  const [welcomeDataUrl, setWelcomeDataUrl] = useState(initialWelcome.dataUrl || '');
+  const [welcomePhotos, setWelcomePhotos] = useState<string[]>(() =>
+    initialWelcome.photos && initialWelcome.photos.length > 0
+      ? initialWelcome.photos.filter(Boolean)
+      : initialWelcome.dataUrl
+      ? [initialWelcome.dataUrl]
+      : []
+  );
   const [welcomeMessage, setWelcomeMessage] = useState(initialWelcome.message || '今日も一日お疲れ様💕');
   const [welcomeMode, setWelcomeMode] = useState<'always' | 'daily'>(initialWelcome.mode || 'always');
 
@@ -127,56 +291,289 @@ export const SettingsAndSyncModal: React.FC<SettingsAndSyncModalProps> = ({
   const [copiedShare, setCopiedShare] = useState(false);
   const [welcomeSavedSuccess, setWelcomeSavedSuccess] = useState(false);
 
+  // 🛡️ 自動バックアップ ＆ クラウドタイムマシン状態
+  const [localBackups, setLocalBackups] = useState<LocalBackupSnapshot[]>([]);
+  const [cloudRevisions, setCloudRevisions] = useState<CloudBackupRevision[]>([]);
+  const [loadingCloudRevisions, setLoadingCloudRevisions] = useState(false);
+  const [restoringBackupId, setRestoringBackupId] = useState<string | null>(null);
+  const [backupBusy, setBackupBusy] = useState(false);
+
+  const currentCounts = countActiveStoreItems(store);
+  const recent3DaysBackups = getRecent3DaysLatestBackups(localBackups);
+  const recent3DaysAvailableCount = recent3DaysBackups.filter((d) => Boolean(d.snapshot)).length;
+
+  const formatBackupDateTime = (iso: string): string => {
+    const d = new Date(iso);
+    if (Number.isNaN(d.getTime())) return iso;
+    const m = d.getMonth() + 1;
+    const day = d.getDate();
+    const hh = String(d.getHours()).padStart(2, '0');
+    const mm = String(d.getMinutes()).padStart(2, '0');
+    return `${m}/${day} ${hh}:${mm}`;
+  };
+
+  const refreshLocalBackups = async () => {
+    try {
+      const list = await loadLocalBackupSnapshots();
+      setLocalBackups(list);
+    } catch {
+      // ignore
+    }
+  };
+
+  useEffect(() => {
+    void refreshLocalBackups();
+  }, []);
+
+  const handleCreateManualSnapshot = async () => {
+    setBackupBusy(true);
+    setStatusMsg(null);
+    try {
+      await saveLocalBackupSnapshot(store, '手動保存', { force: true });
+      await refreshLocalBackups();
+      setStatusMsg({
+        type: 'ok',
+        text: `📸 現在のデータ（シフト${currentCounts.shifts}件・予定${currentCounts.events}件・タスク${currentCounts.tasks}件）を端末にバックアップ保存しました！`,
+      });
+    } catch (err) {
+      setStatusMsg({
+        type: 'err',
+        text: `バックアップの保存に失敗しました: ${err instanceof Error ? err.message : '不明なエラー'}`,
+      });
+    } finally {
+      setBackupBusy(false);
+    }
+  };
+
+  const handleRestoreLocalSnapshot = async (snap: LocalBackupSnapshot) => {
+    const label = `${formatBackupDateTime(snap.createdAt)}（${snap.reason}）`;
+    const ok = window.confirm(
+      `【バックアップから復元】\n${label}\n\nシフト: ${snap.counts.shifts}件 ／ 予定: ${snap.counts.events}件 ／ タスク: ${snap.counts.tasks}件\n\n消えてしまったデータを復活させ、クラウド＆Googleカレンダーへも自動で再同期します（復元前の現在データも自動でバックアップされます）。実行しますか？`
+    );
+    if (!ok) return;
+    setRestoringBackupId(snap.id);
+    setStatusMsg(null);
+    try {
+      await onMergeRemoteStore(
+        snap.store,
+        `♻️ ${label} のバックアップから復元しました（シフト${snap.counts.shifts}・予定${snap.counts.events}・タスク${snap.counts.tasks}）`
+      );
+      await refreshLocalBackups();
+      setStatusMsg({
+        type: 'ok',
+        text: `✅ ${label} のバックアップからデータを復元しました！クラウド＆Googleカレンダーにも自動で反映されます。`,
+      });
+    } catch (err) {
+      setStatusMsg({
+        type: 'err',
+        text: `復元に失敗しました: ${err instanceof Error ? err.message : '不明なエラー'}`,
+      });
+    } finally {
+      setRestoringBackupId(null);
+    }
+  };
+
+  const handleExportSnapshotJson = (snap: LocalBackupSnapshot) => {
+    try {
+      const jsonStr = JSON.stringify(snap.store, null, 2);
+      const blob = new Blob([jsonStr], { type: 'application/json' });
+      const url = URL.createObjectURL(blob);
+      const a = document.createElement('a');
+      a.href = url;
+      const datePart = (snap.createdAt || getLocalTodayStr()).slice(0, 10);
+      a.download = `futarical-backup-${datePart}-${snap.id.slice(-4)}.json`;
+      document.body.appendChild(a);
+      a.click();
+      document.body.removeChild(a);
+      setTimeout(() => URL.revokeObjectURL(url), 3000);
+      setStatusMsg({
+        type: 'ok',
+        text: `💾 ${formatBackupDateTime(snap.createdAt)} のバックアップをJSONファイルとして保存しました。`,
+      });
+    } catch {
+      setStatusMsg({ type: 'err', text: 'JSONファイルの書き出しに失敗しました。' });
+    }
+  };
+
+  const handleDeleteLocalSnapshot = async (snap: LocalBackupSnapshot) => {
+    const ok = window.confirm(
+      `${formatBackupDateTime(snap.createdAt)}（${snap.reason}）のローカルバックアップを削除しますか？`
+    );
+    if (!ok) return;
+    const next = await deleteLocalBackupSnapshot(snap.id);
+    setLocalBackups(next);
+  };
+
+  const handleLoadCloudRevisions = async () => {
+    setLoadingCloudRevisions(true);
+    setStatusMsg(null);
+    try {
+      const revisions = await fetchCloudBackupRevisions(syncConfig, 15);
+      setCloudRevisions(revisions);
+      if (revisions.length === 0) {
+        setStatusMsg({ type: 'err', text: 'クラウド履歴が見つかりませんでした。' });
+      }
+    } catch (err) {
+      setStatusMsg({
+        type: 'err',
+        text: err instanceof Error ? err.message : 'クラウド履歴の取得に失敗しました。',
+      });
+    } finally {
+      setLoadingCloudRevisions(false);
+    }
+  };
+
+  const handleRestoreCloudRevision = async (rev: CloudBackupRevision) => {
+    setRestoringBackupId(rev.version);
+    setStatusMsg(null);
+    try {
+      const pass = passwordInput.trim() || currentPassword || undefined;
+      const loadedStore = await loadCloudBackupRevision(syncConfig, rev.version, pass);
+      const counts = countActiveStoreItems(loadedStore);
+      const label = formatBackupDateTime(rev.committedAt);
+      const ok = window.confirm(
+        `【クラウド履歴から復元】\n${label} 時点のデータ\n\nシフト: ${counts.shifts}件 ／ 予定: ${counts.events}件 ／ タスク: ${counts.tasks}件\n\nこの時点のデータを復活させ、クラウド＆Googleカレンダーへ再同期します（復元前の現在データも自動でバックアップされます）。実行しますか？`
+      );
+      if (!ok) return;
+      await onMergeRemoteStore(
+        loadedStore,
+        `☁️ ${label} のクラウド履歴から復元しました（シフト${counts.shifts}・予定${counts.events}・タスク${counts.tasks}）`
+      );
+      await refreshLocalBackups();
+      setStatusMsg({
+        type: 'ok',
+        text: `✅ ${label} のクラウド履歴から復元しました！（シフト${counts.shifts}件・予定${counts.events}件・タスク${counts.tasks}件）`,
+      });
+    } catch (err) {
+      setStatusMsg({
+        type: 'err',
+        text: err instanceof Error ? err.message : 'クラウド履歴からの復元に失敗しました。',
+      });
+    } finally {
+      setRestoringBackupId(null);
+    }
+  };
+
   const icsFileInputRef = useRef<HTMLInputElement>(null);
   const jsonRestoreInputRef = useRef<HTMLInputElement>(null);
   const imageFileInputRef = useRef<HTMLInputElement>(null);
 
-  const handleSelectWelcomeImage = (e: React.ChangeEvent<HTMLInputElement>) => {
-    const file = e.target.files?.[0];
-    if (!file) return;
+  useEffect(() => {
+    setGcalEnabled(gcalSyncConfig.enabled ?? false);
+    setGcalAutoSync(gcalSyncConfig.autoSync ?? true);
+    setGcalSyncShifts(gcalSyncConfig.syncShifts ?? true);
+    setGcalSyncPartnerShifts(gcalSyncConfig.syncPartnerShiftsToOwnCalendar ?? false);
+    setPartnerAGasUrl(gcalSyncConfig.partnerAGasUrl || '');
+    setPartnerACalendarId(gcalSyncConfig.partnerACalendarId || 'primary');
+    setPartnerBGasUrl(gcalSyncConfig.partnerBGasUrl || '');
+    setPartnerBCalendarId(gcalSyncConfig.partnerBCalendarId || 'primary');
+    setSharedCalendarId(gcalSyncConfig.sharedCalendarId || '');
+  }, [gcalSyncConfig]);
 
-    const reader = new FileReader();
-    reader.onload = (event) => {
-      const rawDataUrl = event.target?.result as string;
-      if (!rawDataUrl) return;
+  useEffect(() => {
+    setMode(syncConfig.mode || 'gist');
+    setGithubToken(syncConfig.githubToken || '');
+    setGistId(syncConfig.gistId || '');
+    setRepoOwner(syncConfig.repoOwner || '');
+    setRepoName(syncConfig.repoName || 'futari-calendar');
+    setRepoBranch(syncConfig.repoBranch || 'main');
+    setRepoFilePath(syncConfig.repoFilePath || 'data/calendar-encrypted.json');
+    setAutoSync(syncConfig.autoSync ?? true);
+  }, [syncConfig]);
 
-      const img = new Image();
-      img.onload = () => {
-        const maxDim = 1200;
-        let width = img.width;
-        let height = img.height;
-        if (width > maxDim || height > maxDim) {
-          if (width > height) {
-            height = Math.round((height * maxDim) / width);
-            width = maxDim;
-          } else {
-            width = Math.round((width * maxDim) / height);
-            height = maxDim;
-          }
-        }
-        const canvas = document.createElement('canvas');
-        canvas.width = width;
-        canvas.height = height;
-        const ctx = canvas.getContext('2d');
-        if (ctx) {
-          ctx.drawImage(img, 0, 0, width, height);
-          const compressed = canvas.toDataURL('image/jpeg', 0.82);
-          setWelcomeDataUrl(compressed);
-          setWelcomeEnabled(true);
-        } else {
-          setWelcomeDataUrl(rawDataUrl);
-          setWelcomeEnabled(true);
-        }
-      };
-      img.src = rawDataUrl;
-    };
-    reader.readAsDataURL(file);
+  useEffect(() => {
+    setNameA(store.metadata.partners.partnerA.name);
+    setAvatarA(store.metadata.partners.partnerA.avatar);
+    setNameB(store.metadata.partners.partnerB.name);
+    setAvatarB(store.metadata.partners.partnerB.avatar);
+  }, [
+    store.metadata.partners.partnerA.name,
+    store.metadata.partners.partnerA.avatar,
+    store.metadata.partners.partnerB.name,
+    store.metadata.partners.partnerB.avatar,
+  ]);
+
+  useEffect(() => {
+    const wc = store.metadata.welcomeImageConfig;
+    if (!wc) return;
+    setWelcomeEnabled(wc.enabled);
+    setWelcomePhotos(
+      wc.photos && wc.photos.length > 0
+        ? wc.photos.filter(Boolean)
+        : wc.dataUrl
+        ? [wc.dataUrl]
+        : []
+    );
+    setWelcomeMessage(wc.message || '今日も一日お疲れ様💕');
+    setWelcomeMode(wc.mode || 'always');
+  }, [store.metadata.welcomeImageConfig]);
+
+  const handleSelectWelcomeImage = async (e: React.ChangeEvent<HTMLInputElement>) => {
+    const files = Array.from(e.target.files || []);
+    if (files.length === 0) return;
+
+    const compressFile = (file: File): Promise<string | null> =>
+      new Promise((resolve) => {
+        const reader = new FileReader();
+        reader.onerror = () => resolve(null);
+        reader.onload = (event) => {
+          const rawDataUrl = event.target?.result as string;
+          if (!rawDataUrl) return resolve(null);
+          const img = new Image();
+          img.onerror = () => resolve(null);
+          img.onload = () => {
+            const maxDim = 1000;
+            let width = img.width;
+            let height = img.height;
+            if (width > maxDim || height > maxDim) {
+              if (width > height) {
+                height = Math.round((height * maxDim) / width);
+                width = maxDim;
+              } else {
+                width = Math.round((width * maxDim) / height);
+                height = maxDim;
+              }
+            }
+            const canvas = document.createElement('canvas');
+            canvas.width = width;
+            canvas.height = height;
+            const ctx = canvas.getContext('2d');
+            if (ctx) {
+              ctx.drawImage(img, 0, 0, width, height);
+              resolve(canvas.toDataURL('image/jpeg', 0.78));
+            } else {
+              resolve(rawDataUrl);
+            }
+          };
+          img.src = rawDataUrl;
+        };
+        reader.readAsDataURL(file);
+      });
+
+    const results = (await Promise.all(files.map(compressFile))).filter(
+      (v): v is string => Boolean(v)
+    );
+    if (results.length === 0) {
+      setStatusMsg({
+        type: 'err',
+        text: '画像の読み込みに失敗しました。JPEG/PNG等の画像ファイルをお選びください',
+      });
+    } else {
+      setWelcomePhotos((prev) => [...prev, ...results].slice(0, 20));
+      setWelcomeEnabled(true);
+      setStatusMsg({
+        type: 'ok',
+        text: `📸 ${results.length}枚の写真を追加しました！「設定を保存して適用」を押すと反映されます✨`,
+      });
+    }
+    e.target.value = '';
   };
 
   const handleSaveWelcomeConfig = () => {
     const newConfig: WelcomeImageConfig = {
       enabled: welcomeEnabled,
-      dataUrl: welcomeDataUrl,
+      dataUrl: welcomePhotos[0] || '',
+      photos: welcomePhotos,
       message: welcomeMessage.trim() || '今日も一日お疲れ様💕',
       mode: welcomeMode,
       lastShownDate: store.metadata.welcomeImageConfig?.lastShownDate,
@@ -188,7 +585,10 @@ export const SettingsAndSyncModal: React.FC<SettingsAndSyncModalProps> = ({
     }, 4000);
     setStatusMsg({
       type: 'ok',
-      text: '📸 起動時のお気に入り写真・ウェルカム設定を保存・適用しました✨',
+      text:
+        welcomePhotos.length > 1
+          ? `📸 ${welcomePhotos.length}枚のお気に入り写真を保存しました！起動するたびにランダムで表示されます🎲✨`
+          : '📸 起動時のお気に入り写真・ウェルカム設定を保存・適用しました✨',
     });
   };
 
@@ -198,7 +598,7 @@ export const SettingsAndSyncModal: React.FC<SettingsAndSyncModalProps> = ({
     githubToken: githubToken.trim(),
     gistId: (overrideGistId ?? gistId).trim(),
     repoOwner: repoOwner.trim(),
-    repoName: repoName.trim() || 'debacal',
+    repoName: repoName.trim() || 'futari-calendar',
     repoBranch: repoBranch.trim() || 'main',
     repoFilePath: repoFilePath.trim() || 'data/calendar-encrypted.json',
     autoSync,
@@ -273,7 +673,7 @@ export const SettingsAndSyncModal: React.FC<SettingsAndSyncModalProps> = ({
   // パートナー共有用ワンタップ設定テキストをコピー
   const handleCopyPartnerShareText = async () => {
     const shareText = [
-      '【デバカレ (DebaCal) 共有設定🛠️】',
+      '【ペアカレ (PairCal) 共有設定💕】',
       `🌐 アプリURL: ${window.location.origin}${window.location.pathname}`,
       `💡 パスワードロック不要（URLを開くだけですぐ使えます）`,
       mode === 'gist' ? `☁️ Gist ID: ${gistId}` : `☁️ Repo: ${repoOwner}/${repoName}`,
@@ -306,7 +706,9 @@ export const SettingsAndSyncModal: React.FC<SettingsAndSyncModalProps> = ({
     const repoMatch = text.match(/Repo:\s*([^\s/]+)\/([^\s]+)/);
     const tokenMatch = text.match(/GitHub Token:\s*([a-zA-Z0-9_]+)/);
 
-    const nextPass = passMatch ? passMatch[1].trim() : passwordInput.trim();
+    const nextPass = passMatch
+      ? passMatch[1].trim()
+      : passwordInput.trim() || currentPassword || getDefaultCloudCredentials().defaultPass;
     const nextToken = tokenMatch ? tokenMatch[1].trim() : githubToken.trim();
     const nextGist = gistMatch ? gistMatch[1].trim() : gistId.trim();
     const nextMode: 'gist' | 'repo' = repoMatch && !gistMatch ? 'repo' : 'gist';
@@ -368,8 +770,8 @@ export const SettingsAndSyncModal: React.FC<SettingsAndSyncModalProps> = ({
 
   // .ics エクスポート実行（iPhone/Android/PCのカレンダーで確実に開ける方式）
   const handleExportIcs = async () => {
-    const icsText = exportToIcs(store, icsExportTarget);
-    const filename = `futarical-${icsExportTarget}-${new Date().toISOString().slice(0, 10)}.ics`;
+    const icsText = exportToIcs(store, icsExportTarget, activePartner);
+    const filename = `futarical-${icsExportTarget}-${getLocalTodayStr()}.ics`;
     await openOrShareIcsOnDevice(icsText, filename);
     setStatusMsg({
       type: 'ok',
@@ -406,7 +808,8 @@ export const SettingsAndSyncModal: React.FC<SettingsAndSyncModalProps> = ({
       let contentStr = '';
       let suffix = 'plain';
       if (encrypt) {
-        const pass = passwordInput.trim() || currentPassword;
+        const pass =
+          passwordInput.trim() || currentPassword || getDefaultCloudCredentials().defaultPass;
         if (!pass) {
           setStatusMsg({
             type: 'err',
@@ -425,9 +828,12 @@ export const SettingsAndSyncModal: React.FC<SettingsAndSyncModalProps> = ({
       const url = URL.createObjectURL(blob);
       const a = document.createElement('a');
       a.href = url;
-      a.download = `futarical-backup-${suffix}-${new Date().toISOString().slice(0, 10)}.json`;
+      a.download = `futarical-backup-${suffix}-${getLocalTodayStr()}.json`;
+      a.style.display = 'none';
+      document.body.appendChild(a);
       a.click();
-      URL.revokeObjectURL(url);
+      document.body.removeChild(a);
+      window.setTimeout(() => URL.revokeObjectURL(url), 3000);
       setStatusMsg({
         type: 'ok',
         text: `JSONバックアップファイル（${encrypt ? 'AES-GCM暗号化済' : '標準JSON'}）を保存しました💾`,
@@ -447,7 +853,8 @@ export const SettingsAndSyncModal: React.FC<SettingsAndSyncModalProps> = ({
 
       let restoredStore: CalendarDataStore;
       if (parsed && parsed.app === 'FutariCal' && parsed.ciphertext) {
-        const pass = passwordInput.trim() || currentPassword;
+        const pass =
+          passwordInput.trim() || currentPassword || getDefaultCloudCredentials().defaultPass;
         if (!pass) {
           setStatusMsg({
             type: 'err',
@@ -491,12 +898,11 @@ export const SettingsAndSyncModal: React.FC<SettingsAndSyncModalProps> = ({
           <div className="flex items-center gap-2">
             <span className="text-xl">⚙️</span>
             <div>
-              <h2 className="text-base sm:text-lg font-extrabold text-stone-800 flex items-center gap-1.5">
-                <span>設定・クラウド暗号化同期</span>
-                <span className="px-1.5 py-0.5 rounded-lg bg-amber-100 text-amber-800 text-[10px] font-black border border-amber-300">🛠️デバカレ</span>
+              <h2 className="text-base sm:text-lg font-extrabold text-stone-800">
+                設定・クラウド暗号化同期・連携
               </h2>
               <p className="text-[11px] text-stone-400">
-                本番（ふたりカレンダー）と完全分離された開発・検証環境
+                アプリをアップデートしてもデータが100%残る分離保存設計
               </p>
             </div>
           </div>
@@ -592,7 +998,7 @@ export const SettingsAndSyncModal: React.FC<SettingsAndSyncModalProps> = ({
 
           {/* タブ1：超かんたん夫婦共有 ＆ データ削除 */}
           {activeTab === 'sync' && (() => {
-            const inviteUrl = 'https://rokiwo.github.io/debacal/';
+            const inviteUrl = 'https://rokiwo.github.io/futari-calendar/';
             return (
             <div className="space-y-4">
               {/* 🔑 合言葉によるカレンダー共有ステータス */}
@@ -622,7 +1028,6 @@ export const SettingsAndSyncModal: React.FC<SettingsAndSyncModalProps> = ({
                     <button
                       type="button"
                       onClick={() => {
-                        onClose();
                         onOpenSharedKeywordModal?.();
                       }}
                       className="px-4 py-2 rounded-xl bg-gradient-to-r from-amber-400 to-rose-400 text-white font-extrabold text-xs shadow-xs hover:opacity-95 flex items-center gap-1.5"
@@ -635,7 +1040,6 @@ export const SettingsAndSyncModal: React.FC<SettingsAndSyncModalProps> = ({
                       <button
                         type="button"
                         onClick={() => {
-                          onClose();
                           onOpenSharedKeywordModal?.();
                         }}
                         className="px-3 py-1.5 rounded-xl bg-stone-100 hover:bg-stone-200 text-stone-700 font-bold text-xs flex items-center gap-1"
@@ -702,7 +1106,7 @@ export const SettingsAndSyncModal: React.FC<SettingsAndSyncModalProps> = ({
                 <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
                   <a
                     href={`https://line.me/R/share?text=${encodeURIComponent(
-                      `🐻💕🐰 共有シフト＆予定カレンダー「デバカレ」\nこの招待リンクを開いて、合言葉【ゆうとさや】を入れてね👇\n${inviteUrl}`
+                      `🐻💕🐰 ふたりの共有シフト＆予定カレンダー「ペアカレ」\nこの招待リンクを開いて、合言葉【ゆうとさや】を入れてね👇\n${inviteUrl}`
                     )}`}
                     target="_blank"
                     rel="noreferrer"
@@ -739,7 +1143,7 @@ export const SettingsAndSyncModal: React.FC<SettingsAndSyncModalProps> = ({
                     src={`https://api.qrserver.com/v1/create-qr-code/?size=140x140&data=${encodeURIComponent(
                       inviteUrl
                     )}`}
-                    alt="デバカレ共有QRコード"
+                    alt="ペアカレ共有QRコード"
                     className="w-24 h-24 rounded-xl border border-stone-200 bg-white p-1 shrink-0"
                   />
                   <div className="space-y-1.5 text-center sm:text-left flex-1">
@@ -787,6 +1191,7 @@ export const SettingsAndSyncModal: React.FC<SettingsAndSyncModalProps> = ({
                   <button
                     type="button"
                     onClick={() => {
+                      if (!window.confirm('登録済みのシフトデータ（残業・休出・バイト含む）をすべて削除しますか？')) return;
                       onClearAllShifts();
                       setStatusMsg({
                         type: 'ok',
@@ -801,6 +1206,7 @@ export const SettingsAndSyncModal: React.FC<SettingsAndSyncModalProps> = ({
                   <button
                     type="button"
                     onClick={() => {
+                      if (!window.confirm('登録済みの予定・タスクデータをすべて削除しますか？')) return;
                       onClearAllEvents();
                       setStatusMsg({
                         type: 'ok',
@@ -815,6 +1221,7 @@ export const SettingsAndSyncModal: React.FC<SettingsAndSyncModalProps> = ({
                   <button
                     type="button"
                     onClick={() => {
+                      if (!window.confirm('すべてのシフトデータと予定・タスクデータを一括削除しますか？（この操作は取り消せません）')) return;
                       onClearAllData();
                       setStatusMsg({
                         type: 'ok',
@@ -861,6 +1268,19 @@ export const SettingsAndSyncModal: React.FC<SettingsAndSyncModalProps> = ({
                     </button>
                   </div>
 
+                  <div>
+                    <label className="block font-bold text-stone-600 mb-1">
+                      🔐 GitHub Token（任意：独自保存先を使う場合）
+                    </label>
+                    <input
+                      type="password"
+                      value={githubToken}
+                      onChange={(e) => setGithubToken(e.target.value)}
+                      placeholder="ghp_...（通常は空欄のままで自動共有）"
+                      className="w-full px-3 py-2 rounded-xl border border-stone-200 bg-[#FFFBF7] font-mono text-xs"
+                    />
+                  </div>
+
                   {mode === 'gist' && (
                     <div className="flex gap-2">
                       <input
@@ -879,6 +1299,39 @@ export const SettingsAndSyncModal: React.FC<SettingsAndSyncModalProps> = ({
                         <Sparkles className="w-3.5 h-3.5" />
                         <span>新規Gist作成</span>
                       </button>
+                    </div>
+                  )}
+
+                  {mode === 'repo' && (
+                    <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
+                      <input
+                        type="text"
+                        value={repoOwner}
+                        onChange={(e) => setRepoOwner(e.target.value)}
+                        placeholder="GitHub ユーザー/組織名 (owner)"
+                        className="px-3 py-2 rounded-xl border border-stone-200 bg-[#FFFBF7] font-mono text-xs"
+                      />
+                      <input
+                        type="text"
+                        value={repoName}
+                        onChange={(e) => setRepoName(e.target.value)}
+                        placeholder="リポジトリ名 (futari-calendar)"
+                        className="px-3 py-2 rounded-xl border border-stone-200 bg-[#FFFBF7] font-mono text-xs"
+                      />
+                      <input
+                        type="text"
+                        value={repoBranch}
+                        onChange={(e) => setRepoBranch(e.target.value)}
+                        placeholder="ブランチ (main)"
+                        className="px-3 py-2 rounded-xl border border-stone-200 bg-[#FFFBF7] font-mono text-xs"
+                      />
+                      <input
+                        type="text"
+                        value={repoFilePath}
+                        onChange={(e) => setRepoFilePath(e.target.value)}
+                        placeholder="ファイルパス (data/calendar-encrypted.json)"
+                        className="px-3 py-2 rounded-xl border border-stone-200 bg-[#FFFBF7] font-mono text-xs"
+                      />
                     </div>
                   )}
 
@@ -922,14 +1375,479 @@ export const SettingsAndSyncModal: React.FC<SettingsAndSyncModalProps> = ({
             );
           })()}
 
-          {/* タブ2：iCal (.ics) カレンダー連携 ＆ JSONバックアップ */}
+          {/* タブ2：Googleカレンダー・Gemini双方向自動同期 ＆ iCal連携 ＆ JSONバックアップ */}
           {activeTab === 'ical_backup' && (
-            <div className="space-y-4">
-              {/* 🔔 スマホのカレンダー＆Googleカレンダー通知連携（夫の端末専用 ／ 妻の端末専用） */}
-              <div className="bg-[#F6F9FF] rounded-2xl p-4 border border-sky-200/90 space-y-2.5 shadow-2xs">
-                <h3 className="text-sm font-extrabold text-sky-900 flex items-center gap-1.5">
-                  🔔 スマホのカレンダーに通知付きで取り込む（夫専用 ／ 妻専用）
-                </h3>
+            <div className="space-y-3">
+              {/* 🛡️ 自動バックアップ ＆ 過去3日間から復元（アコーディオン・デフォルト閉じ） */}
+              <details className="group bg-white rounded-2xl border-2 border-[#34D399] shadow-sm overflow-hidden">
+                <summary className="list-none cursor-pointer p-3.5 flex items-center justify-between gap-2 select-none hover:bg-emerald-50/40 transition-colors">
+                  <div className="flex items-center gap-2 min-w-0">
+                    <span className="text-lg shrink-0">🛡️</span>
+                    <div className="min-w-0">
+                      <h3 className="text-xs sm:text-sm font-black text-stone-800 truncate">
+                        自動バックアップ ＆ 復元（過去3日間）
+                      </h3>
+                      <p className="text-[10px] text-stone-500 truncate">
+                        {recent3DaysBackups[0]?.snapshot
+                          ? `今日 最終保存: ${formatBackupDateTime(recent3DaysBackups[0].snapshot.createdAt)}`
+                          : '今日・前日・前々日の各最終バックアップを表示'}
+                      </p>
+                    </div>
+                  </div>
+                  <div className="flex items-center gap-1.5 shrink-0">
+                    <span className="px-2 py-0.5 rounded-full font-extrabold text-[10px] bg-emerald-50 text-emerald-700 border border-emerald-200">
+                      {recent3DaysAvailableCount}/3日分
+                    </span>
+                    <ChevronDown className="w-4 h-4 text-emerald-700 transition-transform group-open:rotate-180" />
+                  </div>
+                </summary>
+
+                <div className="px-4 pb-4 pt-2 space-y-3 border-t border-emerald-100">
+                  <div className="flex flex-wrap items-center justify-between gap-2 text-[11px] text-stone-500">
+                    <span>
+                      各日の最後に保存されたバックアップのみ表示（復元時はクラウド＆Googleにも自動反映）。
+                    </span>
+                    <span className="px-2 py-0.5 rounded-full font-extrabold text-[10px] bg-stone-100 text-stone-600 shrink-0">
+                      現在：シフト{currentCounts.shifts}・予定{currentCounts.events}・タスク{currentCounts.tasks}
+                    </span>
+                  </div>
+
+                  {/* 過去3日間（今日・前日・前々日）の各日最終バックアップ */}
+                  <div className="space-y-2">
+                    {recent3DaysBackups.map((slot) => {
+                      const snap = slot.snapshot;
+                      const [, mm, dd] = slot.dateKey.split('-');
+                      const shortDate = `${Number(mm)}/${Number(dd)}`;
+                      return (
+                        <div
+                          key={slot.dateKey}
+                          className={`flex items-center justify-between gap-2 p-2.5 rounded-xl border ${
+                            snap
+                              ? 'bg-[#F8FDFB] border-emerald-200/80'
+                              : 'bg-stone-50/80 border-stone-200/70'
+                          }`}
+                        >
+                          <div className="min-w-0">
+                            <div className="flex items-center gap-1.5 flex-wrap">
+                              <span className="px-1.5 py-0.5 rounded-md bg-emerald-100 text-emerald-800 text-[10px] font-black">
+                                {slot.dayLabel}（{shortDate}）
+                              </span>
+                              {snap ? (
+                                <span className="font-extrabold text-stone-800 text-xs">
+                                  最終 {formatBackupDateTime(snap.createdAt).split(' ')[1]}
+                                </span>
+                              ) : (
+                                <span className="text-[11px] text-stone-400 font-bold">
+                                  バックアップなし
+                                </span>
+                              )}
+                            </div>
+                            {snap && (
+                              <div className="text-[10px] text-stone-500 mt-0.5">
+                                シフト {snap.counts.shifts}件 ／ 予定 {snap.counts.events}件 ／ タスク{' '}
+                                {snap.counts.tasks}件
+                              </div>
+                            )}
+                          </div>
+                          {snap && (
+                            <button
+                              type="button"
+                              disabled={restoringBackupId !== null}
+                              onClick={() => handleRestoreLocalSnapshot(snap)}
+                              className="px-3 py-1.5 rounded-lg bg-emerald-600 hover:bg-emerald-700 text-white font-extrabold text-[11px] flex items-center gap-1 shrink-0 disabled:opacity-50"
+                            >
+                              <RotateCcw className="w-3.5 h-3.5" />
+                              <span>{restoringBackupId === snap.id ? '復元中...' : '復元'}</span>
+                            </button>
+                          )}
+                        </div>
+                      );
+                    })}
+                  </div>
+
+                  <button
+                    type="button"
+                    disabled={backupBusy}
+                    onClick={handleCreateManualSnapshot}
+                    className="w-full py-2.5 px-3.5 rounded-xl bg-emerald-50 hover:bg-emerald-100 border border-emerald-200 text-emerald-800 font-extrabold text-xs flex items-center justify-center gap-1.5 transition-colors disabled:opacity-60"
+                  >
+                    <ShieldCheck className="w-4 h-4" />
+                    <span>{backupBusy ? '保存中...' : '📸 今すぐ今日のバックアップを保存'}</span>
+                  </button>
+
+                  {/* 非常用：クラウド過去履歴（折りたたみ） */}
+                  <details className="rounded-xl bg-stone-50/80 border border-stone-200/80">
+                    <summary className="cursor-pointer px-3 py-2 text-[11px] font-bold text-stone-600 select-none">
+                      ☁️ クラウド過去履歴から復元（端末変更・非常用）
+                    </summary>
+                    <div className="px-3 pb-3 pt-2 space-y-2 border-t border-stone-200/60">
+                      <button
+                        type="button"
+                        disabled={loadingCloudRevisions}
+                        onClick={handleLoadCloudRevisions}
+                        className="px-3 py-2 rounded-xl bg-sky-50 hover:bg-sky-100 border border-sky-200 text-sky-800 font-extrabold text-[11px] flex items-center gap-1.5 transition-colors disabled:opacity-60"
+                      >
+                        <History className={`w-3.5 h-3.5 ${loadingCloudRevisions ? 'animate-spin' : ''}`} />
+                        <span>
+                          {loadingCloudRevisions
+                            ? 'クラウド履歴を読込中...'
+                            : '☁️ クラウド履歴を読み込む'}
+                        </span>
+                      </button>
+
+                      {cloudRevisions.length > 0 && (
+                        <div className="max-h-44 overflow-y-auto space-y-1.5 pr-1">
+                          {cloudRevisions.map((rev, idx) => (
+                            <div
+                              key={rev.version}
+                              className="flex items-center justify-between gap-2 p-2 rounded-xl bg-sky-50/70 border border-sky-200/70"
+                            >
+                              <div className="min-w-0">
+                                <div className="flex items-center gap-1.5">
+                                  <span className="font-extrabold text-stone-800 text-xs">
+                                    {formatBackupDateTime(rev.committedAt)}
+                                  </span>
+                                  {idx === 0 && (
+                                    <span className="px-1.5 py-0.5 rounded-md bg-sky-200 text-sky-900 text-[10px] font-bold">
+                                      最新
+                                    </span>
+                                  )}
+                                </div>
+                                <div className="text-[10px] text-stone-400 font-mono">
+                                  ID: {rev.version.slice(0, 8)}
+                                </div>
+                              </div>
+                              <button
+                                type="button"
+                                disabled={restoringBackupId !== null}
+                                onClick={() => handleRestoreCloudRevision(rev)}
+                                className="px-2.5 py-1.5 rounded-lg bg-sky-600 hover:bg-sky-700 text-white font-extrabold text-[11px] flex items-center gap-1 shrink-0 disabled:opacity-50"
+                              >
+                                <RotateCcw className="w-3.5 h-3.5" />
+                                <span>
+                                  {restoringBackupId === rev.version ? '復元中...' : '復元'}
+                                </span>
+                              </button>
+                            </div>
+                          ))}
+                        </div>
+                      )}
+                    </div>
+                  </details>
+                </div>
+              </details>
+
+              {/* 🔄 Googleカレンダー ＆ Gemini 完全自動・双方向同期（アコーディオン・デフォルト閉じ） */}
+              <details className="group bg-white rounded-2xl border-2 border-[#56CFE1] shadow-sm overflow-hidden">
+                <summary className="list-none cursor-pointer p-3.5 flex items-center justify-between gap-2 select-none hover:bg-sky-50/40 transition-colors">
+                  <div className="flex items-center gap-2 min-w-0">
+                    <span className="text-lg shrink-0">🔄</span>
+                    <div className="min-w-0">
+                      <h3 className="text-xs sm:text-sm font-black text-stone-800 truncate">
+                        Googleカレンダー ＆ Googleタスク 双方向自動同期
+                      </h3>
+                      <p className="text-[10px] text-stone-500 truncate">
+                        予定・タスク・シフトの自動連携設定
+                      </p>
+                    </div>
+                  </div>
+                  <div className="flex items-center gap-1.5 shrink-0">
+                    <span
+                      className={`px-2 py-0.5 rounded-full font-extrabold text-[10px] ${
+                        gcalEnabled && (partnerAGasUrl.trim() || partnerBGasUrl.trim())
+                          ? 'bg-[#E6F7EF] text-[#1E6645]'
+                          : 'bg-stone-100 text-stone-500'
+                      }`}
+                    >
+                      {gcalEnabled && (partnerAGasUrl.trim() || partnerBGasUrl.trim())
+                        ? '✅ ON'
+                        : '⚪ 未設定'}
+                    </span>
+                    <ChevronDown className="w-4 h-4 text-[#126875] transition-transform group-open:rotate-180" />
+                  </div>
+                </summary>
+                <div className="px-4 pb-4 pt-2 space-y-3.5 border-t border-[#56CFE1]/30">
+
+                {/* Gemini → Googleカレンダー／タスク → ペアカレ の流れガイド */}
+                <div className="p-3 rounded-2xl bg-gradient-to-r from-[#E2F9FC]/70 via-[#FFF0F5]/70 to-[#F3EAFF]/70 border border-[#BCEBF5] space-y-1.5">
+                  <div className="font-extrabold text-[#136370] text-xs flex items-center gap-1.5">
+                    <span>✨</span>
+                    <span>スマホのGemini・Googleタスクから自動でペアカレに反映する方法</span>
+                  </div>
+                  <p className="text-[11px] text-stone-700 leading-relaxed font-bold">
+                    ① スマホのGeminiアプリに<strong>「来週土曜18時から焼肉をGoogleカレンダーに入れて」</strong>、タスクなら<strong>「〇〇をGoogleタスク（ToDo）に追加して」</strong>と話す／入力する
+                    <br />
+                    ② Google側に入ると<strong>ペアカレが自動で検知して取り込み</strong>、タスクは🔒自分専用として反映されます！
+                    <br />
+                    ③ <strong>ペアカレでタスクを完了✅（または未完了へ戻す／追加／編集／削除）するとGoogleタスク側も即完了になり、Googleタスク側で完了してもペアカレに反映</strong>されます🔄
+                  </p>
+                </div>
+
+                {/* Step 1: GASコードのワンタップコピー＆設定手順 */}
+                <div className="p-3.5 rounded-2xl bg-[#FFFBF7] border border-stone-200/90 space-y-2.5">
+                  <div className="flex flex-wrap items-center justify-between gap-2">
+                    <div className="font-extrabold text-stone-800 text-xs">
+                      🛠️ 初回のみ（約1分）：APIキー不要！Google Apps Script (GAS) の準備
+                    </div>
+                    <button
+                      type="button"
+                      onClick={handleCopyGasScript}
+                      className="px-3.5 py-2 rounded-xl bg-gradient-to-r from-[#126875] to-[#2EA8BA] hover:opacity-95 text-white font-extrabold text-xs flex items-center gap-1.5 shadow-xs active:scale-95 transition-all"
+                    >
+                      {copiedGasCode ? <Check className="w-4 h-4" /> : <Copy className="w-4 h-4" />}
+                      <span>
+                        {copiedGasCode
+                          ? '✅ GASスクリプトをコピーしました！'
+                          : '📋 ① GAS用スクリプトをワンタップでコピー'}
+                      </span>
+                    </button>
+                  </div>
+
+                  <details className="text-[11px] text-stone-600 bg-white rounded-xl p-2.5 border border-stone-200/70">
+                    <summary className="font-extrabold text-[#136370] cursor-pointer">
+                      📖 かんたん3ステップ設定手順を見る（クリックで開く）
+                    </summary>
+                    <ol className="list-decimal list-inside space-y-1.5 mt-2 pt-2 border-t border-stone-100 leading-relaxed">
+                      <li>
+                        上の<strong>「📋 ① GAS用スクリプトをワンタップでコピー」</strong>ボタンを押します。
+                      </li>
+                      <li>
+                        Google公式の{' '}
+                        <a
+                          href="https://script.google.com/home/start"
+                          target="_blank"
+                          rel="noreferrer"
+                          className="text-sky-600 underline font-extrabold"
+                        >
+                          Google Apps Script (script.google.com)
+                        </a>{' '}
+                        を開き、<strong>「新しいプロジェクト」</strong>を押して、最初から書いてあるコードを消して貼り付け、保存（💾）します。
+                      </li>
+                      <li>
+                        左メニューの<strong>「サービス ＋」</strong>から<strong>「Tasks API」</strong>を選んで追加します（※ペアカレとGoogleタスクの完了・追加を自動双方向連携するために必要）。
+                      </li>
+                      <li>
+                        右上の<strong>「デプロイ」＞「新しいデプロイ」</strong>（既存GASの更新時は<strong>「デプロイを管理」＞✏️＞「新バージョン」</strong>）を押し、種類の選択（⚙️）で<strong>「ウェブアプリ」</strong>を選びます。
+                      </li>
+                      <li>
+                        次の設定にして<strong>「デプロイ」</strong>を押します：
+                        <ul className="list-disc list-inside ml-3 mt-1 text-stone-700 font-bold">
+                          <li>次のユーザーとして実行：<strong>「自分」</strong></li>
+                          <li>アクセスできるユーザー：<strong>「全員」</strong>（※ペアカレから通信するために必須）</li>
+                        </ul>
+                      </li>
+                      <li>
+                        発行された<strong>「ウェブアプリURL（https://script.google.com/macros/s/.../exec）」</strong>をコピーして、下の欄に貼り付ければ完了です🎉
+                      </li>
+                    </ol>
+                  </details>
+                </div>
+
+                {/* ON/OFF トグル */}
+                <div className="flex flex-wrap items-center gap-4 px-1">
+                  <label className="flex items-center gap-2 cursor-pointer select-none">
+                    <input
+                      type="checkbox"
+                      checked={gcalEnabled}
+                      onChange={(e) => setGcalEnabled(e.target.checked)}
+                      className="w-4 h-4 rounded text-[#126875] focus:ring-[#56CFE1]"
+                    />
+                    <span className="font-extrabold text-stone-800 text-xs">
+                      Googleカレンダー双方向同期を有効にする
+                    </span>
+                  </label>
+
+                  <label className="flex items-center gap-2 cursor-pointer select-none">
+                    <input
+                      type="checkbox"
+                      checked={gcalAutoSync}
+                      onChange={(e) => setGcalAutoSync(e.target.checked)}
+                      className="w-4 h-4 rounded text-[#126875] focus:ring-[#56CFE1]"
+                    />
+                    <span className="font-bold text-stone-600 text-xs">
+                      予定追加・起動時にバックグラウンドで自動同期する
+                    </span>
+                  </label>
+
+                  <label className="flex items-center gap-2 cursor-pointer select-none">
+                    <input
+                      type="checkbox"
+                      checked={gcalSyncShifts}
+                      onChange={(e) => setGcalSyncShifts(e.target.checked)}
+                      className="w-4 h-4 rounded text-[#126875] focus:ring-[#56CFE1]"
+                    />
+                    <span className="font-extrabold text-[#126875] text-xs">
+                      📅 シフトもGoogleカレンダーと双方向自動同期（Google入力もシフト枠に反映）
+                    </span>
+                  </label>
+
+                  {gcalSyncShifts && (
+                    <label className="flex items-center gap-2 cursor-pointer select-none">
+                      <input
+                        type="checkbox"
+                        checked={gcalSyncPartnerShifts}
+                        onChange={(e) => setGcalSyncPartnerShifts(e.target.checked)}
+                        className="w-4 h-4 rounded text-[#126875] focus:ring-[#56CFE1]"
+                      />
+                      <span className="font-bold text-stone-600 text-xs">
+                        👫 相手のシフトも自分のGoogleカレンダーに表示する
+                      </span>
+                    </label>
+                  )}
+                </div>
+
+                {/* 🐻 パートナーA（ゆうと）のGoogleカレンダー設定 */}
+                <div className="p-3 rounded-2xl bg-[#E2F9FC]/45 border border-[#56CFE1]/50 space-y-2">
+                  <div className="flex items-center justify-between gap-2">
+                    <div className="font-extrabold text-[#136370] text-xs flex items-center gap-1">
+                      <span>{store.metadata.partners.partnerA.avatar}</span>
+                      <span>
+                        {store.metadata.partners.partnerA.name}のGoogleカレンダー連携（メインGAS）
+                      </span>
+                    </div>
+                    <button
+                      type="button"
+                      disabled={gcalBusy}
+                      onClick={() => handleTestGcalConnection('partnerA')}
+                      className="px-2.5 py-1 rounded-lg bg-white hover:bg-stone-50 text-[#136370] border border-[#56CFE1] font-extrabold text-[11px] shadow-2xs"
+                    >
+                      🔌 接続テスト
+                    </button>
+                  </div>
+
+                  <div className="space-y-1.5">
+                    <label className="block text-[11px] font-bold text-stone-600">
+                      GAS ウェブアプリURL（必須）
+                    </label>
+                    <input
+                      type="url"
+                      value={partnerAGasUrl}
+                      onChange={(e) => {
+                        setPartnerAGasUrl(e.target.value);
+                        if (e.target.value.trim() && !gcalEnabled) {
+                          setGcalEnabled(true);
+                        }
+                      }}
+                      placeholder="https://script.google.com/macros/s/xxxxxx/exec"
+                      className="w-full px-3 py-2 rounded-xl border border-stone-200 bg-white font-mono text-xs"
+                    />
+                  </div>
+
+                  <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
+                    <div>
+                      <label className="block text-[10px] font-bold text-stone-500 mb-0.5">
+                        {store.metadata.partners.partnerA.name}のカレンダーID（通常は primary のまま）
+                      </label>
+                      <input
+                        type="text"
+                        value={partnerACalendarId}
+                        onChange={(e) => setPartnerACalendarId(e.target.value)}
+                        placeholder="primary または xxx@gmail.com"
+                        className="w-full px-2.5 py-1.5 rounded-xl border border-stone-200 bg-white font-mono text-xs"
+                      />
+                    </div>
+                    <div>
+                      <label className="block text-[10px] font-bold text-stone-500 mb-0.5">
+                        💕 ふたり共有GoogleカレンダーID（任意・ある場合のみ）
+                      </label>
+                      <input
+                        type="text"
+                        value={sharedCalendarId}
+                        onChange={(e) => setSharedCalendarId(e.target.value)}
+                        placeholder="空欄なら各自のカレンダーに同期"
+                        className="w-full px-2.5 py-1.5 rounded-xl border border-stone-200 bg-white font-mono text-xs"
+                      />
+                    </div>
+                  </div>
+                </div>
+
+                {/* 🐰 パートナーB（さや）のGoogleカレンダー設定（任意） */}
+                <div className="p-3 rounded-2xl bg-[#F3EAFF]/45 border border-[#B388EB]/50 space-y-2">
+                  <div className="flex items-center justify-between gap-2">
+                    <div className="font-extrabold text-[#59318F] text-xs flex items-center gap-1">
+                      <span>{store.metadata.partners.partnerB.avatar}</span>
+                      <span>
+                        {store.metadata.partners.partnerB.name}のGoogleカレンダー連携（任意・2人分つなぐ場合）
+                      </span>
+                    </div>
+                    <button
+                      type="button"
+                      disabled={gcalBusy}
+                      onClick={() => handleTestGcalConnection('partnerB')}
+                      className="px-2.5 py-1 rounded-lg bg-white hover:bg-stone-50 text-[#59318F] border border-[#B388EB] font-extrabold text-[11px] shadow-2xs"
+                    >
+                      🔌 接続テスト
+                    </button>
+                  </div>
+
+                  <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
+                    <div>
+                      <label className="block text-[10px] font-bold text-stone-500 mb-0.5">
+                        {store.metadata.partners.partnerB.name}のカレンダーID（Gmailアドレス）
+                      </label>
+                      <input
+                        type="text"
+                        value={partnerBCalendarId}
+                        onChange={(e) => setPartnerBCalendarId(e.target.value)}
+                        placeholder="パートナーのGmailアドレス（例: xxx@gmail.com）"
+                        className="w-full px-2.5 py-1.5 rounded-xl border border-stone-200 bg-white font-mono text-xs"
+                      />
+                    </div>
+                    <div>
+                      <label className="block text-[10px] font-bold text-stone-500 mb-0.5">
+                        {store.metadata.partners.partnerB.name}用 GAS URL（空欄のままでOK・上のGASを共用）
+                      </label>
+                      <input
+                        type="url"
+                        value={partnerBGasUrl}
+                        onChange={(e) => setPartnerBGasUrl(e.target.value)}
+                        placeholder="空欄のままでOK（任意）"
+                        className="w-full px-2.5 py-1.5 rounded-xl border border-stone-200 bg-white font-mono text-xs"
+                      />
+                    </div>
+                  </div>
+                </div>
+
+                {/* 保存＆今すぐGoogleカレンダー双方向同期ボタン */}
+                <div className="flex flex-wrap items-center justify-between gap-2 pt-1">
+                  {gcalSyncConfig.lastGoogleSyncedAt && (
+                    <span className="text-[11px] text-stone-400 font-bold">
+                      最終Google同期:{' '}
+                      {new Date(gcalSyncConfig.lastGoogleSyncedAt).toLocaleString('ja-JP', {
+                        month: 'numeric',
+                        day: 'numeric',
+                        hour: '2-digit',
+                        minute: '2-digit',
+                      })}
+                    </span>
+                  )}
+                  <button
+                    type="button"
+                    disabled={gcalBusy}
+                    onClick={handleSaveAndSyncGcal}
+                    className="w-full py-3 px-4 rounded-2xl bg-gradient-to-r from-[#126875] to-[#56CFE1] hover:opacity-95 text-white font-black text-xs sm:text-sm flex items-center justify-center gap-2 shadow-md active:scale-98 transition-all"
+                  >
+                    <RefreshCw className={`w-4 h-4 ${gcalBusy ? 'animate-spin' : ''}`} />
+                    <span>
+                      {gcalBusy
+                        ? 'Googleカレンダーと双方向同期中...'
+                        : '💾 設定を保存して今すぐGoogleカレンダーと双方向同期する'}
+                    </span>
+                  </button>
+                </div>
+                </div>
+              </details>
+
+              {/* 🔔 スマホのカレンダー＆Googleカレンダー通知連携（アコーディオン・デフォルト閉じ） */}
+              <details className="group bg-[#F6F9FF] rounded-2xl border border-sky-200/90 shadow-2xs overflow-hidden">
+                <summary className="list-none cursor-pointer p-3.5 flex items-center justify-between gap-2 select-none hover:bg-sky-50 transition-colors">
+                  <h3 className="text-xs sm:text-sm font-extrabold text-sky-900 flex items-center gap-1.5">
+                    <span>🔔</span>
+                    <span>スマホのカレンダーに通知付きで取り込む（夫専用 ／ 妻専用）</span>
+                  </h3>
+                  <ChevronDown className="w-4 h-4 text-sky-700 shrink-0 transition-transform group-open:rotate-180" />
+                </summary>
+                <div className="px-4 pb-4 pt-1 space-y-2.5 border-t border-sky-200/60">
                 <p className="text-stone-600 leading-relaxed">
                   下のボタンを押すと、<strong>夫のボタンなら夫のシフト・予定・タスクだけ</strong>、<strong>妻のボタンなら妻のシフト・予定・タスクだけ</strong>に通知アラーム（VALARM）が入ったカレンダーがスマホで直接開きます！
                 </p>
@@ -938,7 +1856,7 @@ export const SettingsAndSyncModal: React.FC<SettingsAndSyncModalProps> = ({
                     type="button"
                     onClick={async () => {
                       const icsText = generatePartnerNotificationIcs(store, 'partnerA');
-                      const fname = `futarical-notify-partnerA-${new Date().toISOString().slice(0, 10)}.ics`;
+                      const fname = `futarical-notify-partnerA-${getLocalTodayStr()}.ics`;
                       await openOrShareIcsOnDevice(icsText, fname);
                       setStatusMsg({
                         type: 'ok',
@@ -958,7 +1876,7 @@ export const SettingsAndSyncModal: React.FC<SettingsAndSyncModalProps> = ({
                     type="button"
                     onClick={async () => {
                       const icsText = generatePartnerNotificationIcs(store, 'partnerB');
-                      const fname = `futarical-notify-partnerB-${new Date().toISOString().slice(0, 10)}.ics`;
+                      const fname = `futarical-notify-partnerB-${getLocalTodayStr()}.ics`;
                       await openOrShareIcsOnDevice(icsText, fname);
                       setStatusMsg({
                         type: 'ok',
@@ -978,13 +1896,19 @@ export const SettingsAndSyncModal: React.FC<SettingsAndSyncModalProps> = ({
                 <div className="pt-1 text-[11px] text-stone-500">
                   💡 <strong>1件ずつGoogleカレンダーアプリへ直接通知を入れる場合</strong>は、各予定やタスクの横にある <strong>「🔔 Googleカレンダー通知登録」</strong> ボタンを押すとGoogleカレンダーアプリが直接開きます！
                 </div>
-              </div>
+                </div>
+              </details>
 
-              {/* iCal (.ics) エクスポート＆インポート */}
-              <div className="bg-white rounded-2xl p-4 border border-stone-200/90 space-y-3 shadow-2xs">
-                <h3 className="text-sm font-extrabold text-stone-800 flex items-center gap-1.5">
-                  📅 カレンダーファイル（.ics）の書き出し＆取り込み
-                </h3>
+              {/* iCal (.ics) エクスポート＆インポート（アコーディオン・デフォルト閉じ） */}
+              <details className="group bg-white rounded-2xl border border-stone-200/90 shadow-2xs overflow-hidden">
+                <summary className="list-none cursor-pointer p-3.5 flex items-center justify-between gap-2 select-none hover:bg-stone-50 transition-colors">
+                  <h3 className="text-xs sm:text-sm font-extrabold text-stone-800 flex items-center gap-1.5">
+                    <span>📅</span>
+                    <span>カレンダーファイル（.ics）の書き出し＆取り込み</span>
+                  </h3>
+                  <ChevronDown className="w-4 h-4 text-stone-500 shrink-0 transition-transform group-open:rotate-180" />
+                </summary>
+                <div className="px-4 pb-4 pt-1 space-y-3 border-t border-stone-200/70">
                 <p className="text-stone-500">
                   iPhone標準カレンダー・Googleカレンダー・ナスカレ等とカレンダーデータを入出力できます。
                 </p>
@@ -1062,13 +1986,19 @@ export const SettingsAndSyncModal: React.FC<SettingsAndSyncModalProps> = ({
                     </button>
                   </div>
                 </div>
-              </div>
+                </div>
+              </details>
 
-              {/* 1タップ JSONバックアップ保存・復元 */}
-              <div className="bg-white rounded-2xl p-4 border border-stone-200/90 space-y-3 shadow-2xs">
-                <h3 className="text-sm font-extrabold text-stone-800">
-                  💾 ワンタップ JSON バックアップ保存 ＆ 差分マージ復元
-                </h3>
+              {/* 1タップ JSONバックアップ保存・復元（アコーディオン・デフォルト閉じ） */}
+              <details className="group bg-white rounded-2xl border border-stone-200/90 shadow-2xs overflow-hidden">
+                <summary className="list-none cursor-pointer p-3.5 flex items-center justify-between gap-2 select-none hover:bg-stone-50 transition-colors">
+                  <h3 className="text-xs sm:text-sm font-extrabold text-stone-800 flex items-center gap-1.5">
+                    <span>💾</span>
+                    <span>JSONファイル保存・復元 ／ アプリ最新版へ更新</span>
+                  </h3>
+                  <ChevronDown className="w-4 h-4 text-stone-500 shrink-0 transition-transform group-open:rotate-180" />
+                </summary>
+                <div className="px-4 pb-4 pt-1 space-y-3 border-t border-stone-200/70">
                 <p className="text-stone-500">
                   機種変更時や念のための控えとして、すべてのシフト・予定・スタンプ設定を1ファイルに保存・復元できます（復元時も既存データを消さずに差分マージします）。
                 </p>
@@ -1089,6 +2019,15 @@ export const SettingsAndSyncModal: React.FC<SettingsAndSyncModalProps> = ({
                   >
                     <Download className="w-4 h-4" />
                     <span>📄 標準JSONバックアップ保存</span>
+                  </button>
+
+                  <button
+                    type="button"
+                    onClick={() => jsonRestoreInputRef.current?.click()}
+                    className="px-3.5 py-2.5 rounded-xl bg-[#E2F9FC] hover:bg-[#56CFE1] text-[#136370] hover:text-white font-extrabold flex items-center gap-1.5 transition-colors"
+                  >
+                    <Upload className="w-4 h-4" />
+                    <span>📂 JSONバックアップから復元</span>
                   </button>
 
                   <input
@@ -1121,13 +2060,19 @@ export const SettingsAndSyncModal: React.FC<SettingsAndSyncModalProps> = ({
                     <span>🔄 最新版へ完全更新（キャッシュ破棄＆再読込）</span>
                   </button>
                 </div>
-              </div>
+                </div>
+              </details>
 
-              {/* 🗑️ 全シフト・全予定一括削除（リセット） */}
-              <div className="bg-rose-50/70 rounded-2xl p-4 border border-rose-200 space-y-2.5">
-                <h3 className="text-sm font-extrabold text-rose-700">
-                  🗑️ 既存のシフトデータ・予定データの削除（リセット）
-                </h3>
+              {/* 🗑️ 全シフト・全予定一括削除（アコーディオン・デフォルト閉じ） */}
+              <details className="group bg-rose-50/70 rounded-2xl border border-rose-200 overflow-hidden">
+                <summary className="list-none cursor-pointer p-3.5 flex items-center justify-between gap-2 select-none hover:bg-rose-100/50 transition-colors">
+                  <h3 className="text-xs sm:text-sm font-extrabold text-rose-700 flex items-center gap-1.5">
+                    <span>🗑️</span>
+                    <span>既存のシフトデータ・予定データの削除（リセット）</span>
+                  </h3>
+                  <ChevronDown className="w-4 h-4 text-rose-500 shrink-0 transition-transform group-open:rotate-180" />
+                </summary>
+                <div className="px-4 pb-4 pt-1 space-y-2.5 border-t border-rose-200/70">
                 <p className="text-stone-600">
                   現在登録されているシフトデータ（残業・休出・バイト含む）や予定・タスクを一括で空にします（シフト種類の設定は残ります）。
                 </p>
@@ -1135,6 +2080,7 @@ export const SettingsAndSyncModal: React.FC<SettingsAndSyncModalProps> = ({
                   <button
                     type="button"
                     onClick={() => {
+                      if (!window.confirm('登録済みのすべてのシフトデータを削除しますか？')) return;
                       onClearAllShifts();
                       setStatusMsg({
                         type: 'ok',
@@ -1149,6 +2095,7 @@ export const SettingsAndSyncModal: React.FC<SettingsAndSyncModalProps> = ({
                   <button
                     type="button"
                     onClick={() => {
+                      if (!window.confirm('登録済みのすべての予定・タスクデータを削除しますか？')) return;
                       onClearAllEvents();
                       setStatusMsg({
                         type: 'ok',
@@ -1163,6 +2110,7 @@ export const SettingsAndSyncModal: React.FC<SettingsAndSyncModalProps> = ({
                   <button
                     type="button"
                     onClick={() => {
+                      if (!window.confirm('すべてのシフトデータと予定・タスクデータを一括削除しますか？（この操作は取り消せません）')) return;
                       onClearAllData();
                       setStatusMsg({
                         type: 'ok',
@@ -1174,7 +2122,8 @@ export const SettingsAndSyncModal: React.FC<SettingsAndSyncModalProps> = ({
                     🗑️ 予定＋シフトをすべて一括削除
                   </button>
                 </div>
-              </div>
+                </div>
+              </details>
             </div>
           )}
 
@@ -1310,65 +2259,87 @@ export const SettingsAndSyncModal: React.FC<SettingsAndSyncModalProps> = ({
                 </p>
               </div>
 
-              {/* 写真選択＆プレビュー */}
+              {/* 複数写真選択＆ランダム表示プレビュー */}
               <div className="p-3 rounded-2xl bg-[#FFF9FB] border border-pink-200/80 space-y-3">
                 <input
                   ref={imageFileInputRef}
                   type="file"
                   accept="image/*"
+                  multiple
                   onChange={handleSelectWelcomeImage}
                   className="hidden"
                 />
 
-                {welcomeDataUrl ? (
+                {welcomePhotos.length > 0 ? (
                   <div className="space-y-2.5">
-                    <div className="relative rounded-2xl overflow-hidden border-2 border-pink-200 max-h-56 bg-black flex items-center justify-center">
-                      <img
-                        src={welcomeDataUrl}
-                        alt="設定中のお気に入り写真"
-                        className="w-full h-56 object-cover"
-                      />
-                      <div className="absolute top-2 right-2 flex items-center gap-1">
+                    <div className="flex items-center justify-between gap-2">
+                      <span className="text-xs font-black text-[#9E2A47]">
+                        🎲 登録中の写真：{welcomePhotos.length}枚（起動時にランダム表示・最大20枚）
+                      </span>
+                      {onPreviewWelcomeImage && (
                         <button
                           type="button"
                           onClick={() => {
-                            if (onPreviewWelcomeImage) {
-                              onPreviewWelcomeImage({
-                                enabled: welcomeEnabled,
-                                dataUrl: welcomeDataUrl,
-                                message: welcomeMessage,
-                                mode: welcomeMode,
-                              });
-                            }
+                            onPreviewWelcomeImage({
+                              enabled: welcomeEnabled,
+                              dataUrl: welcomePhotos[0] || '',
+                              photos: welcomePhotos,
+                              message: welcomeMessage,
+                              mode: welcomeMode,
+                            });
                           }}
-                          className="px-2.5 py-1 rounded-xl bg-black/60 hover:bg-black/80 text-white text-[11px] font-black flex items-center gap-1 shadow-md"
+                          className="px-2.5 py-1 rounded-xl bg-stone-800 hover:bg-stone-700 text-white text-[11px] font-black flex items-center gap-1 shadow-xs"
                         >
                           <Eye className="w-3.5 h-3.5" />
                           <span>プレビュー</span>
                         </button>
-                      </div>
+                      )}
+                    </div>
+
+                    <div className="grid grid-cols-3 sm:grid-cols-4 gap-2 max-h-60 overflow-y-auto pr-0.5">
+                      {welcomePhotos.map((src, idx) => (
+                        <div
+                          key={idx}
+                          className="relative rounded-xl overflow-hidden border-2 border-pink-200 aspect-square bg-stone-100"
+                        >
+                          <img
+                            src={src}
+                            alt={`お気に入り写真 ${idx + 1}`}
+                            className="w-full h-full object-cover"
+                          />
+                          <button
+                            type="button"
+                            onClick={() =>
+                              setWelcomePhotos((prev) => prev.filter((_, i) => i !== idx))
+                            }
+                            className="absolute top-1 right-1 p-1 rounded-full bg-black/65 hover:bg-rose-600 text-white transition-colors"
+                            title="この写真を削除"
+                          >
+                            <X className="w-3 h-3" />
+                          </button>
+                        </div>
+                      ))}
                     </div>
 
                     <div className="flex flex-wrap gap-2">
                       <button
                         type="button"
                         onClick={() => imageFileInputRef.current?.click()}
-                        className="flex-1 py-2 px-3 rounded-xl bg-white border border-stone-200 hover:bg-stone-50 text-stone-700 font-extrabold text-xs shadow-2xs flex items-center justify-center gap-1.5"
+                        className="flex-1 py-2 px-3 rounded-xl bg-white border border-pink-300 hover:bg-pink-50 text-[#9E2A47] font-extrabold text-xs shadow-2xs flex items-center justify-center gap-1.5"
                       >
                         <Camera className="w-4 h-4 text-rose-500" />
-                        <span>別の写真に変更する</span>
+                        <span>＋ 写真を追加（複数選択OK）</span>
                       </button>
 
                       <button
                         type="button"
                         onClick={() => {
-                          setWelcomeDataUrl('');
-                          setWelcomeEnabled(false);
+                          setWelcomePhotos([]);
                         }}
                         className="py-2 px-3 rounded-xl bg-rose-50 hover:bg-rose-100 text-rose-600 font-extrabold text-xs flex items-center justify-center gap-1"
                       >
                         <Trash2 className="w-4 h-4" />
-                        <span>写真を削除</span>
+                        <span>すべて削除</span>
                       </button>
                     </div>
                   </div>
@@ -1382,7 +2353,7 @@ export const SettingsAndSyncModal: React.FC<SettingsAndSyncModalProps> = ({
                         お気に入りの写真がまだ選ばれていません
                       </div>
                       <p className="text-[11px] text-stone-400 mt-0.5">
-                        スマホの写真アルバムやカメラから画像を選んでください
+                        複数枚まとめて選ぶと、起動するたびにランダムで1枚表示されます🎲✨
                       </p>
                     </div>
                     <button
@@ -1391,7 +2362,7 @@ export const SettingsAndSyncModal: React.FC<SettingsAndSyncModalProps> = ({
                       className="py-2.5 px-5 rounded-2xl bg-gradient-to-r from-[#FF8FAB] to-[#B388EB] hover:from-[#FF758F] hover:to-[#9E6EE6] text-white font-black text-xs shadow-md active:scale-95 transition-all inline-flex items-center gap-1.5"
                     >
                       <Upload className="w-4 h-4" />
-                      <span>📁 スマホの写真から選ぶ</span>
+                      <span>📁 スマホの写真から選ぶ（複数選択OK）</span>
                     </button>
                   </div>
                 )}
@@ -1453,13 +2424,14 @@ export const SettingsAndSyncModal: React.FC<SettingsAndSyncModalProps> = ({
                     <Check className="w-4 h-4 text-emerald-600 shrink-0" />
                     <span>✅ 適用されました！次回起動時またはプレビューで表示されます</span>
                   </div>
-                  {onPreviewWelcomeImage && welcomeDataUrl && (
+                  {onPreviewWelcomeImage && welcomePhotos.length > 0 && (
                     <button
                       type="button"
                       onClick={() => {
                         onPreviewWelcomeImage({
                           enabled: welcomeEnabled,
-                          dataUrl: welcomeDataUrl,
+                          dataUrl: welcomePhotos[0] || '',
+                          photos: welcomePhotos,
                           message: welcomeMessage,
                           mode: welcomeMode,
                         });
@@ -1475,14 +2447,15 @@ export const SettingsAndSyncModal: React.FC<SettingsAndSyncModalProps> = ({
 
               {/* 保存＆プレビューボタン */}
               <div className="pt-2 flex items-center gap-2">
-                {welcomeDataUrl && (
+                {welcomePhotos.length > 0 && (
                   <button
                     type="button"
                     onClick={() => {
                       if (onPreviewWelcomeImage) {
                         onPreviewWelcomeImage({
                           enabled: welcomeEnabled,
-                          dataUrl: welcomeDataUrl,
+                          dataUrl: welcomePhotos[0] || '',
+                          photos: welcomePhotos,
                           message: welcomeMessage,
                           mode: welcomeMode,
                         });

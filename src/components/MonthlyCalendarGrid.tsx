@@ -1,5 +1,5 @@
-import React, { useRef, useState } from 'react';
-import { Plus, X } from 'lucide-react';
+import React, { useEffect, useRef, useState } from 'react';
+import { ChevronDown, Edit3, Plus, Trash2 } from 'lucide-react';
 import {
   CalendarDataStore,
   FilterCategoryId,
@@ -10,9 +10,14 @@ import {
 } from '../types/calendar';
 import {
   formatMinutesShort,
+  getEffectivePrivateFor,
   getJapaneseHoliday,
   getShiftHolidayWorkMinutes,
   getShiftOvertimeMinutes,
+  isEventVisibleToPartner,
+  isShiftConsideredHoliday,
+  isShiftTentativeHolidayWork,
+  isShiftTentativeOvertime,
   resolveCategoryInfo,
 } from '../utils/presets';
 
@@ -29,6 +34,7 @@ interface MonthlyCalendarGridProps {
   onCellSingleTap: (dateStr: string) => void;
   onCellDoubleTap: (dateStr: string) => void;
   onQuickAddForSelectedDate: () => void;
+  onDeleteEvent?: (eventId: string) => void;
   onSwipePrevMonth?: () => void;
   onSwipeNextMonth?: () => void;
 }
@@ -119,6 +125,7 @@ export const MonthlyCalendarGrid: React.FC<MonthlyCalendarGridProps> = ({
   onCellSingleTap,
   onCellDoubleTap,
   onQuickAddForSelectedDate,
+  onDeleteEvent,
   onSwipePrevMonth,
   onSwipeNextMonth,
 }) => {
@@ -127,10 +134,22 @@ export const MonthlyCalendarGrid: React.FC<MonthlyCalendarGridProps> = ({
   const touchStartY = useRef<number | null>(null);
   const lastTapRef = useRef<{ dateStr: string; time: number } | null>(null);
   const lastDoubleTapTimeRef = useRef<number>(0);
+  const lastSwipeAtRef = useRef<number>(0);
+  const previewTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
 
-  // ダブルタップ実行（400ms以内の二重発火をガード）
+  useEffect(() => {
+    return () => {
+      if (previewTimerRef.current) clearTimeout(previewTimerRef.current);
+    };
+  }, []);
+
+  // ダブルタップ実行（400ms以内の二重発火をガード・スタンプモード時は無効）
   const triggerDoubleTap = (dateStr: string) => {
-    if (!dateStr) return;
+    if (!dateStr || stampModeActive) return;
+    if (previewTimerRef.current) {
+      clearTimeout(previewTimerRef.current);
+      previewTimerRef.current = null;
+    }
     const now = Date.now();
     if (now - lastDoubleTapTimeRef.current < 450) return;
     lastDoubleTapTimeRef.current = now;
@@ -138,10 +157,12 @@ export const MonthlyCalendarGrid: React.FC<MonthlyCalendarGridProps> = ({
     onCellDoubleTap(dateStr);
   };
 
-  // シングルタップ＝その日に移動、ダブルタップ＝その日のすべての予定一覧（DayDetailModal）を表示
+  // シングルタップ＝その日に移動＆上部詳細カード表示、ダブルタップ＝DayDetailModalを表示
   const handleDateCellTap = (dateStr: string) => {
     if (!dateStr) return;
+    if (Date.now() - lastSwipeAtRef.current < 260) return;
     if (stampModeActive) {
+      setPreviewPosition('top');
       onCellSingleTap(dateStr);
       return;
     }
@@ -158,6 +179,15 @@ export const MonthlyCalendarGrid: React.FC<MonthlyCalendarGridProps> = ({
 
     lastTapRef.current = { dateStr, time: nowMs };
     onCellSingleTap(dateStr);
+    if (previewPosition === 'hidden') {
+      if (previewTimerRef.current) clearTimeout(previewTimerRef.current);
+      previewTimerRef.current = setTimeout(() => {
+        setPreviewPosition('top');
+        previewTimerRef.current = null;
+      }, 260);
+    } else {
+      setPreviewPosition('top');
+    }
   };
 
   const cells = buildMonthGrid(year, month);
@@ -176,15 +206,15 @@ export const MonthlyCalendarGrid: React.FC<MonthlyCalendarGridProps> = ({
 
   const eventsByDate = new Map<string, ScheduleEvent[]>();
   for (const ev of Object.values(store.events || {})) {
-    if (!ev || ev.deletedAt) continue;
+    if (!ev || ev.deletedAt || ev.isTask) continue;
 
-    // 🔒 操作者限定プライベート予定：他人の秘密予定は完全に除外！
-    if (ev.privateFor && ev.privateFor !== activePartner) continue;
+    // 🔒 操作者限定プライベート予定＆個人タスク：他人の秘密予定・タスクは完全に除外！
+    if (!isEventVisibleToPartner(ev, activePartner)) continue;
 
     // フィルター判定
     if (filterCategory === 'private') {
-      // 🔒「じぶん限定」フィルター選択時は、自分のプライベート予定のみを表示
-      if (ev.privateFor !== activePartner) continue;
+      // 🔒「じぶん限定」フィルター選択時は、自分のプライベート予定・タスクのみを表示
+      if (getEffectivePrivateFor(ev) !== activePartner) continue;
     } else if (filterCategory !== 'all' && ev.categoryId !== filterCategory) {
       continue;
     }
@@ -201,13 +231,10 @@ export const MonthlyCalendarGrid: React.FC<MonthlyCalendarGridProps> = ({
     });
   }
 
-  // 休日一致判定（休日出勤やバイトが入っていない純粋な休日のみ一致とみなす場合はサブシフトも考慮可能だが、まず休日スタンプで判定）
+  // 休日一致判定（共通判定ヘルパー使用：休出・半休は除外）
   const isHolidayShift = (shift?: ShiftEntry): boolean => {
-    if (!shift || shift.deletedAt || shift.isHolidayWork) return false;
-    const preset = stampMap.get(shift.stampId);
-    if (!preset) return false;
-    if (preset.isHoliday) return true;
-    return /休|有休|公休|夏休|冬休/.test(preset.label);
+    if (!shift || shift.deletedAt) return false;
+    return isShiftConsideredHoliday(shift, stampMap.get(shift.stampId));
   };
 
   const isUnreadByPartner = (updatedAt: string, createdBy: PartnerId): boolean => {
@@ -216,7 +243,7 @@ export const MonthlyCalendarGrid: React.FC<MonthlyCalendarGridProps> = ({
     return updatedMs > otherLastSeenMs;
   };
 
-  const myLastSeenMs = Date.parse(store.metadata.partners[activePartner].lastSeenAt || '') || 0;
+  const myLastSeenMs = Date.parse(store.metadata?.partners?.[activePartner]?.lastSeenAt || '') || 0;
   const isNewFromPartner = (updatedAt: string, createdBy: PartnerId): boolean => {
     if (createdBy === activePartner) return false;
     const updatedMs = Date.parse(updatedAt) || 0;
@@ -236,26 +263,11 @@ export const MonthlyCalendarGrid: React.FC<MonthlyCalendarGridProps> = ({
   // スマホ用のカレンダー表示スタイル切替（'grid' = 7列マス目 / 'list' = 縦1列くっきりリスト）
   const [mobileLayout, setMobileLayout] = useState<'grid' | 'list'>('grid');
 
-  // 詳細プレビューバーの表示（'bottom' = カレンダー下部に表示 / 'hidden' = 非表示）
-  const [previewPosition, setPreviewPosition] = useState<'bottom' | 'hidden'>(() => {
-    try {
-      const saved =
-        localStorage.getItem('paircal_preview_position') ||
-        localStorage.getItem('futarical_preview_position');
-      if (saved === 'bottom' || saved === 'hidden') return saved;
-    } catch {
-      // ignore
-    }
-    return 'bottom'; // カレンダーを上部に最大化するためデフォルトは下部に配置
-  });
+  // 詳細プレビューバーの表示（起動時は非表示、カレンダーで日程を選んだときだけ 'top' に展開）
+  const [previewPosition, setPreviewPosition] = useState<'top' | 'hidden'>('hidden');
 
-  const handleSetPreviewPosition = (pos: 'bottom' | 'hidden') => {
+  const handleSetPreviewPosition = (pos: 'top' | 'hidden') => {
     setPreviewPosition(pos);
-    try {
-      localStorage.setItem('paircal_preview_position', pos);
-    } catch {
-      // ignore
-    }
   };
 
   // 各パートナーのシフト枠（三段表示：1段目メインシフト ＋ 2段目「夜バ」 ＋ 3段目残業時間バッジ）を描画
@@ -320,10 +332,7 @@ export const MonthlyCalendarGrid: React.FC<MonthlyCalendarGridProps> = ({
 
         {/* 3段目：残業時間・休日出勤時間のバッジ表示（仮予定ならオレンジ仮バッジ） */}
         {showOvertime && (() => {
-          const isTentative = Boolean(
-            (otMin > 0 && shift?.isTentativeOvertime) ||
-            (hwMin > 0 && shift?.isTentativeHolidayWork)
-          );
+          const isTentative = isShiftTentativeOvertime(shift) || isShiftTentativeHolidayWork(shift);
           return (
             <div
               className={`w-full min-w-0 mt-[1px] px-0.5 rounded-xs text-[7px] min-[380px]:text-[8px] sm:text-[8.5px] font-black text-center truncate leading-tight shadow-2xs ${
@@ -377,22 +386,25 @@ export const MonthlyCalendarGrid: React.FC<MonthlyCalendarGridProps> = ({
   const selStampB = activeSelShiftB ? stampMap.get(activeSelShiftB.stampId) : undefined;
   const selEvents = eventsByDate.get(selectedDate) || [];
 
-  // 選択日の大文字プレビューカード（カレンダーの下部に配置・親指で押しやすい設計）
+  // 選択日のすべての詳細カード（カレンダー上部に配置・タップで詳細表示＆編集）
   const renderSelectedDatePreviewCard = () => {
     if (!selectedCell || previewPosition === 'hidden') return null;
+
+    const selDaySupports = store.daySupports?.[selectedDate]?.badges || [];
+    const selMonthNum = Number(selectedDate.split('-')[1]);
 
     return (
       <div
         onClick={() => onCellDoubleTap(selectedDate)}
-        className="mt-2 mx-0.5 sm:mx-0 p-2.5 sm:p-3 rounded-2xl bg-white border border-[#FF8FAB]/60 shadow-sm cursor-pointer hover:bg-[#FFF9FB] transition-all animate-pop"
+        className="mb-2 mx-0.5 sm:mx-0 p-2.5 sm:p-3 rounded-2xl bg-white border border-[#FF8FAB]/60 shadow-sm cursor-pointer hover:bg-[#FFF9FB] transition-all animate-pop"
       >
         <div className="flex items-center justify-between mb-1.5 flex-wrap gap-1">
-          <div className="font-extrabold text-xs sm:text-sm text-stone-800 flex items-center gap-1.5">
+          <div className="font-extrabold text-xs sm:text-sm text-stone-800 flex items-center gap-1.5 flex-wrap">
             <span className="px-2 py-0.5 rounded-lg bg-[#FFE5EC] text-[#9E2A47] text-[10px] sm:text-xs font-black">
               選択中
             </span>
             <span>
-              {month}月{selectedCell.dayNumber}日(
+              {selMonthNum}月{selectedCell.dayNumber}日(
               {['日', '月', '火', '水', '木', '金', '土'][selectedCell.dayOfWeek]})
             </span>
             {selectedCell.holidayName && (
@@ -404,6 +416,17 @@ export const MonthlyCalendarGrid: React.FC<MonthlyCalendarGridProps> = ({
           </div>
 
           <div className="flex items-center gap-1">
+            <button
+              type="button"
+              onClick={(e) => {
+                e.stopPropagation();
+                onCellDoubleTap(selectedDate);
+              }}
+              className="px-2 py-1 rounded-xl bg-stone-100 hover:bg-stone-200 text-stone-700 text-[11px] font-extrabold active:scale-95"
+            >
+              ✏️ 編集
+            </button>
+
             <button
               type="button"
               onClick={(e) => {
@@ -421,10 +444,10 @@ export const MonthlyCalendarGrid: React.FC<MonthlyCalendarGridProps> = ({
                 e.stopPropagation();
                 handleSetPreviewPosition('hidden');
               }}
-              className="p-1 rounded-lg text-stone-400 hover:text-stone-600 hover:bg-stone-100"
-              title="プレビューを非表示にする"
+              className="px-2.5 py-1 rounded-xl bg-stone-100 hover:bg-stone-200 text-stone-700 text-xs font-black flex items-center justify-center active:scale-95"
+              title="詳細を最小化"
             >
-              <X className="w-4 h-4" />
+              <ChevronDown className="w-4 h-4 stroke-[2.75]" />
             </button>
           </div>
         </div>
@@ -439,14 +462,16 @@ export const MonthlyCalendarGrid: React.FC<MonthlyCalendarGridProps> = ({
             className={`px-2.5 py-1.5 rounded-xl text-xs font-black flex flex-col items-start gap-1 w-full min-w-0 ${
               selStampA
                 ? ''
-                : getShiftOvertimeMinutes(activeSelShiftA) > 0 ||
-                  getShiftHolidayWorkMinutes(activeSelShiftA) > 0 ||
-                  activeSelShiftA?.subCustomLabel
+                : (activePartner === 'partnerA' &&
+                    (getShiftOvertimeMinutes(activeSelShiftA) > 0 ||
+                      getShiftHolidayWorkMinutes(activeSelShiftA) > 0)) ||
+                  activeSelShiftA?.subCustomLabel ||
+                  activeSelShiftA?.subStampId
                 ? 'bg-rose-50 text-rose-900 border border-rose-200'
                 : 'bg-stone-100 text-stone-400'
             }`}
           >
-            {/* 1段目：メインシフト */}
+            {/* 1段目：メインシフト＋勤務時間 */}
             <div className="flex items-center gap-1 flex-wrap">
               <span>{partnerA.avatar}{partnerA.name}:</span>
               <span>
@@ -454,26 +479,56 @@ export const MonthlyCalendarGrid: React.FC<MonthlyCalendarGridProps> = ({
                   ? `${selStampA.icon || ''}${activeSelShiftA?.customLabel || selStampA.label}`
                   : 'シフト未定'}
               </span>
+              {selStampA && (activeSelShiftA?.startTime || selStampA.startTime) && (
+                <span className="text-[10px] font-bold opacity-90">
+                  ({activeSelShiftA?.startTime || selStampA.startTime}
+                  {(activeSelShiftA?.endTime || selStampA.endTime)
+                    ? `〜${activeSelShiftA?.endTime || selStampA.endTime}`
+                    : ''})
+                </span>
+              )}
             </div>
 
             {/* 2段目：夜勤バイト（勤務の下に配置） */}
-            {activeSelShiftA?.subCustomLabel && (
+            {(activeSelShiftA?.subCustomLabel || activeSelShiftA?.subStampId) && (
               <span className="px-1.5 py-0.5 rounded bg-amber-300 text-stone-900 text-[10px] font-black shadow-2xs">
-                夜バ
+                🌙 {activeSelShiftA.subCustomLabel || '夜勤バイト'}
+                {activeSelShiftA.subStartTime
+                  ? ` (${activeSelShiftA.subStartTime}${activeSelShiftA.subEndTime ? `〜${activeSelShiftA.subEndTime}` : ''})`
+                  : ''}
               </span>
             )}
 
-            {/* 3段目：残業・休日出勤（勤務の下に配置） */}
-            {(() => {
+            {/* 3段目：残業・休日出勤（操作中の本人のみ表示） */}
+            {activePartner === 'partnerA' && (() => {
               const otA = getShiftOvertimeMinutes(activeSelShiftA);
               const hwA = getShiftHolidayWorkMinutes(activeSelShiftA);
               if (otA === 0 && hwA === 0) return null;
+              const isTentA = isShiftTentativeOvertime(activeSelShiftA) || isShiftTentativeHolidayWork(activeSelShiftA);
               return (
-                <span className="px-1.5 py-0.5 rounded bg-rose-500 text-white text-[10px] font-black shadow-2xs">
-                  {hwA > 0 ? `休出${formatMinutesShort(hwA)}` : `残業+${formatMinutesShort(otA)}`}
+                <span
+                  className={`px-1.5 py-0.5 rounded text-[10px] font-black shadow-2xs ${
+                    isTentA
+                      ? 'bg-amber-500 text-white border border-dashed border-amber-300'
+                      : 'bg-rose-500 text-white'
+                  }`}
+                >
+                  {isTentA
+                    ? hwA > 0
+                      ? `仮休${formatMinutesShort(hwA)}`
+                      : `仮残+${formatMinutesShort(otA)}`
+                    : hwA > 0
+                    ? `休出${formatMinutesShort(hwA)}`
+                    : `残業+${formatMinutesShort(otA)}`}
                 </span>
               );
             })()}
+
+            {activeSelShiftA?.memo && (
+              <span className="text-[10px] font-bold opacity-90 break-words">
+                📝 {activeSelShiftA.memo}
+              </span>
+            )}
           </div>
 
           <div
@@ -485,14 +540,16 @@ export const MonthlyCalendarGrid: React.FC<MonthlyCalendarGridProps> = ({
             className={`px-2.5 py-1.5 rounded-xl text-xs font-black flex flex-col items-start gap-1 w-full min-w-0 ${
               selStampB
                 ? ''
-                : getShiftOvertimeMinutes(activeSelShiftB) > 0 ||
-                  getShiftHolidayWorkMinutes(activeSelShiftB) > 0 ||
-                  activeSelShiftB?.subCustomLabel
+                : (activePartner === 'partnerB' &&
+                    (getShiftOvertimeMinutes(activeSelShiftB) > 0 ||
+                      getShiftHolidayWorkMinutes(activeSelShiftB) > 0)) ||
+                  activeSelShiftB?.subCustomLabel ||
+                  activeSelShiftB?.subStampId
                 ? 'bg-rose-50 text-rose-900 border border-rose-200'
                 : 'bg-stone-100 text-stone-400'
             }`}
           >
-            {/* 1段目：メインシフト */}
+            {/* 1段目：メインシフト＋勤務時間 */}
             <div className="flex items-center gap-1 flex-wrap">
               <span>{partnerB.avatar}{partnerB.name}:</span>
               <span>
@@ -500,72 +557,176 @@ export const MonthlyCalendarGrid: React.FC<MonthlyCalendarGridProps> = ({
                   ? `${selStampB.icon || ''}${activeSelShiftB?.customLabel || selStampB.label}`
                   : 'シフト未定'}
               </span>
+              {selStampB && (activeSelShiftB?.startTime || selStampB.startTime) && (
+                <span className="text-[10px] font-bold opacity-90">
+                  ({activeSelShiftB?.startTime || selStampB.startTime}
+                  {(activeSelShiftB?.endTime || selStampB.endTime)
+                    ? `〜${activeSelShiftB?.endTime || selStampB.endTime}`
+                    : ''})
+                </span>
+              )}
             </div>
 
             {/* 2段目：夜勤バイト（勤務の下に配置） */}
-            {activeSelShiftB?.subCustomLabel && (
+            {(activeSelShiftB?.subCustomLabel || activeSelShiftB?.subStampId) && (
               <span className="px-1.5 py-0.5 rounded bg-amber-300 text-stone-900 text-[10px] font-black shadow-2xs">
-                夜バ
+                🌙 {activeSelShiftB.subCustomLabel || '夜勤バイト'}
+                {activeSelShiftB.subStartTime
+                  ? ` (${activeSelShiftB.subStartTime}${activeSelShiftB.subEndTime ? `〜${activeSelShiftB.subEndTime}` : ''})`
+                  : ''}
               </span>
             )}
 
-            {/* 3段目：残業・休日出勤（勤務の下に配置） */}
-            {(() => {
+            {/* 3段目：残業・休日出勤（操作中の本人のみ表示） */}
+            {activePartner === 'partnerB' && (() => {
               const otB = getShiftOvertimeMinutes(activeSelShiftB);
               const hwB = getShiftHolidayWorkMinutes(activeSelShiftB);
               if (otB === 0 && hwB === 0) return null;
+              const isTentB = isShiftTentativeOvertime(activeSelShiftB) || isShiftTentativeHolidayWork(activeSelShiftB);
               return (
-                <span className="px-1.5 py-0.5 rounded bg-rose-500 text-white text-[10px] font-black shadow-2xs">
-                  {hwB > 0 ? `休出${formatMinutesShort(hwB)}` : `残業+${formatMinutesShort(otB)}`}
+                <span
+                  className={`px-1.5 py-0.5 rounded text-[10px] font-black shadow-2xs ${
+                    isTentB
+                      ? 'bg-amber-500 text-white border border-dashed border-amber-300'
+                      : 'bg-rose-500 text-white'
+                  }`}
+                >
+                  {isTentB
+                    ? hwB > 0
+                      ? `仮休${formatMinutesShort(hwB)}`
+                      : `仮残+${formatMinutesShort(otB)}`
+                    : hwB > 0
+                    ? `休出${formatMinutesShort(hwB)}`
+                    : `残業+${formatMinutesShort(otB)}`}
                 </span>
               );
             })()}
+
+            {activeSelShiftB?.memo && (
+              <span className="text-[10px] font-bold opacity-90 break-words">
+                📝 {activeSelShiftB.memo}
+              </span>
+            )}
           </div>
         </div>
 
+        {selDaySupports.length > 0 && (
+          <div className="flex flex-wrap gap-1 mb-1.5">
+            {selDaySupports.map((b) => (
+              <span
+                key={b}
+                className="px-2 py-0.5 rounded-full bg-amber-100 text-amber-900 text-[10px] font-extrabold"
+              >
+                {b}
+              </span>
+            ))}
+          </div>
+        )}
+
         {selEvents.length > 0 ? (
-          <div className="space-y-1">
+          <div className="space-y-1.5">
             {selEvents.map((ev) => {
               const cat = resolveCategoryInfo(ev.categoryId, store.categories, store.metadata);
               return (
                 <div
                   key={ev.id}
-                  style={{ backgroundColor: cat.bgColor, color: cat.textColor }}
-                  className={`px-2.5 py-1.5 rounded-xl text-xs font-extrabold flex items-center justify-between gap-1.5 ${
+                  style={{
+                    backgroundColor: cat.bgColor,
+                    color: cat.textColor,
+                    borderLeftColor: ev.color || cat.accentColor,
+                  }}
+                  className={`px-2.5 py-2 rounded-xl border-l-4 text-xs font-extrabold space-y-1 ${
                     ev.isTask && ev.isCompleted ? 'opacity-65 line-through' : ''
                   } ${isNewFromPartner(ev.updatedAt, ev.createdBy) ? 'ring-2 ring-rose-400 shadow-xs' : ''}`}
                 >
-                  <div className="flex items-center gap-1.5 min-w-0 flex-1">
-                    <span className="shrink-0">
-                      {ev.isTask ? (ev.isCompleted ? '✅' : '⬜') : `${cat.icon}${cat.shortLabel}`}
-                    </span>
-                    {ev.privateFor && (
-                      <span className="px-1.5 py-0.2 rounded-md bg-purple-600 text-white text-[9px] font-black shrink-0">
-                        🔒限定
+                  <div className="flex items-center justify-between gap-1.5 flex-wrap">
+                    <div className="flex items-center gap-1.5 flex-wrap">
+                      <span className="shrink-0">
+                        {ev.isTask ? (ev.isCompleted ? '✅' : '⬜') : `${cat.icon}${cat.shortLabel}`}
                       </span>
-                    )}
-                    {isNewFromPartner(ev.updatedAt, ev.createdBy) && (
-                      <span className="px-1.5 py-0.2 rounded-full bg-rose-500 text-white text-[10px] font-black shrink-0 animate-pulse">
-                        🆕 新着
+                      {ev.privateFor && (
+                        <span className="px-1.5 py-0.2 rounded-md bg-purple-600 text-white text-[9px] font-black shrink-0">
+                          🔒限定
+                        </span>
+                      )}
+                      {isNewFromPartner(ev.updatedAt, ev.createdBy) && (
+                        <span className="px-1.5 py-0.2 rounded-full bg-rose-500 text-white text-[10px] font-black shrink-0 animate-pulse">
+                          🆕 新着
+                        </span>
+                      )}
+                      {(ev.syncedFromGoogle || ev.googleCalSynced) && (
+                        <span className="px-1.5 py-0.2 rounded-full bg-emerald-100 text-emerald-800 text-[9px] font-black shrink-0">
+                          {ev.syncedFromGoogle ? '✨ Gemini/Google' : '🔄 Google同期'}
+                        </span>
+                      )}
+                      <span className="text-stone-700 font-black">
+                        {ev.isAllDay
+                          ? '終日'
+                          : `${ev.startTime || ''}${ev.endTime ? `〜${ev.endTime}` : ''}`}
                       </span>
-                    )}
-                    {!ev.isAllDay && ev.startTime && <span className="shrink-0 text-stone-700">{ev.startTime}</span>}
-                    <span className="truncate whitespace-nowrap overflow-hidden flex-1">{ev.title}</span>
+                    </div>
+
+                    <div className="flex items-center gap-1.5 shrink-0">
+                      <span className="text-[10px] font-bold opacity-85">
+                        {(ev.createdBy === 'partnerB' ? partnerB : partnerA).avatar}
+                        {(ev.createdBy === 'partnerB' ? partnerB : partnerA).name}が登録
+                      </span>
+                      <button
+                        type="button"
+                        onClick={(e) => {
+                          e.stopPropagation();
+                          onCellDoubleTap(selectedDate);
+                        }}
+                        className="p-1 rounded-lg bg-white/80 hover:bg-white text-stone-600 shadow-2xs"
+                        title="予定を編集"
+                      >
+                        <Edit3 className="w-3.5 h-3.5" />
+                      </button>
+                      {onDeleteEvent && (
+                        <button
+                          type="button"
+                          onClick={(e) => {
+                            e.stopPropagation();
+                            onDeleteEvent(ev.id);
+                          }}
+                          className="p-1 rounded-lg bg-white/80 hover:bg-rose-50 text-rose-500 shadow-2xs"
+                          title="予定を削除"
+                        >
+                          <Trash2 className="w-3.5 h-3.5" />
+                        </button>
+                      )}
+                    </div>
                   </div>
 
-                  <div className="flex items-center gap-1 shrink-0 text-[10px] font-bold opacity-85">
-                    <span>
-                      {(ev.createdBy === 'partnerB' ? partnerB : partnerA).avatar}
-                      {(ev.createdBy === 'partnerB' ? partnerB : partnerA).name}が登録
-                    </span>
+                  <div className="text-xs sm:text-sm font-black whitespace-pre-wrap break-words leading-snug">
+                    {ev.title}
                   </div>
+
+                  {ev.memo && (
+                    <div className="text-[11px] font-semibold text-stone-700 bg-white/75 rounded-lg px-2 py-1 whitespace-pre-wrap break-words">
+                      📝 {ev.memo}
+                    </div>
+                  )}
+
+                  {ev.supportBadges && ev.supportBadges.length > 0 && (
+                    <div className="flex flex-wrap gap-1 pt-0.5">
+                      {ev.supportBadges.map((b) => (
+                        <span
+                          key={b}
+                          className="px-1.5 py-0.5 rounded-full bg-white/80 text-stone-700 text-[10px] font-bold"
+                        >
+                          {b}
+                        </span>
+                      ))}
+                    </div>
+                  )}
                 </div>
               );
             })}
           </div>
         ) : (
           <div className="text-xs text-stone-400 font-bold">
-            この日の予定はまだありません（ダブルタップで詳細、右下の「＋」で予定追加）
+            この日の予定はまだありません（タップで詳細・右上の「＋ 予定追加」で登録）
           </div>
         )}
       </div>
@@ -575,14 +736,24 @@ export const MonthlyCalendarGrid: React.FC<MonthlyCalendarGridProps> = ({
   return (
     <div
       onTouchStart={(e) => {
+        if (e.touches.length !== 1) {
+          touchStartX.current = null;
+          touchStartY.current = null;
+          return;
+        }
         touchStartX.current = e.touches[0].clientX;
         touchStartY.current = e.touches[0].clientY;
+      }}
+      onTouchCancel={() => {
+        touchStartX.current = null;
+        touchStartY.current = null;
       }}
       onTouchEnd={(e) => {
         if (touchStartX.current === null || touchStartY.current === null) return;
         const dx = e.changedTouches[0].clientX - touchStartX.current;
         const dy = e.changedTouches[0].clientY - touchStartY.current;
         if (Math.abs(dx) > 65 && Math.abs(dx) > Math.abs(dy) * 1.5) {
+          lastSwipeAtRef.current = Date.now();
           if (dx > 0) {
             onSwipePrevMonth?.();
           } else {
@@ -632,6 +803,9 @@ export const MonthlyCalendarGrid: React.FC<MonthlyCalendarGridProps> = ({
           </button>
         </div>
       </div>
+
+      {/* 上部配置の選択日すべての詳細カード */}
+      {previewPosition === 'top' && renderSelectedDatePreviewCard()}
 
       {/* 📋 スマホ縦1列リストモード（スマホの縦長画面で1日1行・大文字で全部読めるモード） */}
       {mobileLayout === 'list' && (
@@ -728,13 +902,26 @@ export const MonthlyCalendarGrid: React.FC<MonthlyCalendarGridProps> = ({
                             夜バ
                           </span>
                         )}
-                        {(() => {
+                        {activePartner === 'partnerA' && (() => {
                           const otA = getShiftOvertimeMinutes(actA);
                           const hwA = getShiftHolidayWorkMinutes(actA);
                           if (otA === 0 && hwA === 0) return null;
+                          const isTentA = isShiftTentativeOvertime(actA) || isShiftTentativeHolidayWork(actA);
                           return (
-                            <span className="px-1.5 py-0.2 rounded bg-rose-500 text-white text-[10px] font-black shadow-2xs">
-                              {hwA > 0 ? `休出${formatMinutesShort(hwA)}` : `+残${formatMinutesShort(otA)}`}
+                            <span
+                              className={`px-1.5 py-0.2 rounded text-[10px] font-black shadow-2xs ${
+                                isTentA
+                                  ? 'bg-amber-500 text-white border border-dashed border-amber-300'
+                                  : 'bg-rose-500 text-white'
+                              }`}
+                            >
+                              {isTentA
+                                ? hwA > 0
+                                  ? `仮休${formatMinutesShort(hwA)}`
+                                  : `仮残+${formatMinutesShort(otA)}`
+                                : hwA > 0
+                                ? `休出${formatMinutesShort(hwA)}`
+                                : `+残${formatMinutesShort(otA)}`}
                             </span>
                           );
                         })()}
@@ -757,13 +944,26 @@ export const MonthlyCalendarGrid: React.FC<MonthlyCalendarGridProps> = ({
                             夜バ
                           </span>
                         )}
-                        {(() => {
+                        {activePartner === 'partnerB' && (() => {
                           const otB = getShiftOvertimeMinutes(actB);
                           const hwB = getShiftHolidayWorkMinutes(actB);
                           if (otB === 0 && hwB === 0) return null;
+                          const isTentB = isShiftTentativeOvertime(actB) || isShiftTentativeHolidayWork(actB);
                           return (
-                            <span className="px-1.5 py-0.2 rounded bg-rose-500 text-white text-[10px] font-black shadow-2xs">
-                              {hwB > 0 ? `休出${formatMinutesShort(hwB)}` : `+残${formatMinutesShort(otB)}`}
+                            <span
+                              className={`px-1.5 py-0.2 rounded text-[10px] font-black shadow-2xs ${
+                                isTentB
+                                  ? 'bg-amber-500 text-white border border-dashed border-amber-300'
+                                  : 'bg-rose-500 text-white'
+                              }`}
+                            >
+                              {isTentB
+                                ? hwB > 0
+                                  ? `仮休${formatMinutesShort(hwB)}`
+                                  : `仮残+${formatMinutesShort(otB)}`
+                                : hwB > 0
+                                ? `休出${formatMinutesShort(hwB)}`
+                                : `+残${formatMinutesShort(otB)}`}
                             </span>
                           );
                         })()}
@@ -1046,8 +1246,6 @@ export const MonthlyCalendarGrid: React.FC<MonthlyCalendarGridProps> = ({
           })}
         </div>
 
-        {/* 下部配置の場合の選択日プレビューカード */}
-        {previewPosition === 'bottom' && renderSelectedDatePreviewCard()}
       </div>
     </div>
   );

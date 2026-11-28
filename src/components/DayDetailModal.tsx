@@ -1,6 +1,7 @@
 import React, { useEffect, useState } from 'react';
 import {
   X,
+  ChevronDown,
   ChevronLeft,
   ChevronRight,
   Plus,
@@ -31,9 +32,15 @@ import {
   EVENT_PATTERN_CATEGORIES,
   formatMinutesShort,
   formatMinutesToJa,
+  getEffectivePrivateFor,
   getJapaneseHoliday,
+  getLocalTodayStr,
   getShiftHolidayWorkMinutes,
   getShiftOvertimeMinutes,
+  isEventVisibleToPartner,
+  isShiftConsideredHoliday,
+  isShiftTentativeHolidayWork,
+  isShiftTentativeOvertime,
   resolveCategoryInfo,
   SUPPORT_BADGE_PRESETS,
 } from '../utils/presets';
@@ -126,26 +133,41 @@ export const DayDetailModal: React.FC<DayDetailModalProps> = ({
   const [editingOtPartner, setEditingOtPartner] = useState<PartnerId | null>(null);
   const [otInputMinutes, setOtInputMinutes] = useState<string>('');
   const [isOtHolidayWork, setIsOtHolidayWork] = useState<boolean>(false);
+  const [otIsTentative, setOtIsTentative] = useState<boolean>(false);
+
+  useEffect(() => {
+    setEditingOtPartner(null);
+    setOtInputMinutes('');
+    setIsOtHolidayWork(false);
+    setOtIsTentative(false);
+  }, [dateStr]);
 
   // 残業入力パネルを開く処理
   const handleOpenOvertimeEditor = (partnerId: PartnerId) => {
-    const shift = partnerId === 'partnerA' ? store.shifts[`${dateStr}_partnerA`] : store.shifts[`${dateStr}_partnerB`];
+    const rawShift = store.shifts?.[`${dateStr}_${partnerId}`];
+    const shift = rawShift && !rawShift.deletedAt ? rawShift : undefined;
     const curOt = getShiftOvertimeMinutes(shift);
     const curHw = getShiftHolidayWorkMinutes(shift);
     const isHw = Boolean(shift?.isHolidayWork || curHw > 0);
+    const isFuture = dateStr > getLocalTodayStr();
+    const isExistingTentative = Boolean(
+      isHw ? isShiftTentativeHolidayWork(shift) : isShiftTentativeOvertime(shift)
+    );
     setIsOtHolidayWork(isHw);
     setOtInputMinutes(String(isHw ? curHw : curOt || 30));
+    setOtIsTentative(isFuture || isExistingTentative);
     setEditingOtPartner(partnerId);
   };
 
   // 残業・休日出勤の保存
   const handleSaveOvertime = (targetPartner: PartnerId, minutes: number, isHw: boolean) => {
-    if (!onUpdateShiftDetails) return;
-    const todayStr = new Date().toISOString().split('T')[0];
+    if (!onUpdateShiftDetails || !Number.isFinite(minutes) || minutes < 0) return;
+    const roundedMin = Math.round(minutes);
+    const todayStr = getLocalTodayStr();
     const isFuture = dateStr > todayStr;
-    const finalTentative = isFuture ? true : false;
+    const finalTentative = isFuture ? true : dateStr === todayStr ? otIsTentative : false;
 
-    if (minutes === 0) {
+    if (roundedMin === 0) {
       onUpdateShiftDetails(dateStr, targetPartner, {
         overtimeMinutes: 0,
         overtimeHours: 0,
@@ -160,8 +182,8 @@ export const DayDetailModal: React.FC<DayDetailModalProps> = ({
     } else if (isHw) {
       onUpdateShiftDetails(dateStr, targetPartner, {
         isHolidayWork: true,
-        holidayWorkMinutes: minutes,
-        holidayWorkHours: Math.round((minutes / 60) * 10) / 10,
+        holidayWorkMinutes: roundedMin,
+        holidayWorkHours: Math.round((roundedMin / 60) * 10) / 10,
         overtimeMinutes: 0,
         overtimeHours: 0,
         isTentativeHolidayWork: finalTentative,
@@ -174,8 +196,8 @@ export const DayDetailModal: React.FC<DayDetailModalProps> = ({
         isHolidayWork: false,
         holidayWorkMinutes: 0,
         holidayWorkHours: 0,
-        overtimeMinutes: minutes,
-        overtimeHours: Math.round((minutes / 60) * 10) / 10,
+        overtimeMinutes: roundedMin,
+        overtimeHours: Math.round((roundedMin / 60) * 10) / 10,
         isTentativeOvertime: finalTentative,
         isTentativeHolidayWork: false,
         overtimeStatus: finalTentative ? 'tentative' : 'confirmed',
@@ -187,10 +209,15 @@ export const DayDetailModal: React.FC<DayDetailModalProps> = ({
 
   const renderOvertimeEditor = (targetPartner: PartnerId) => {
     const targetPartnerInfo = targetPartner === 'partnerB' ? partnerB : partnerA;
-    const isFuture = dateStr > new Date().toISOString().split('T')[0];
+    const todayStr = getLocalTodayStr();
+    const isFuture = dateStr > todayStr;
+    const isToday = dateStr === todayStr;
+    const trimmedOt = otInputMinutes.trim();
+    const parsedOt = trimmedOt === '' ? NaN : Number(trimmedOt);
+    const isOtValid = Number.isFinite(parsedOt) && parsedOt >= 0;
 
     return (
-      <div className="mt-2.5 bg-linear-to-r from-[#FFF4EA] to-[#FFEBEF] p-3 rounded-2xl border-2 border-[#FFD0BF] space-y-2.5 animate-pop text-xs">
+      <div className="mt-2.5 bg-gradient-to-r from-[#FFF4EA] to-[#FFEBEF] p-3 rounded-2xl border-2 border-[#FFD0BF] space-y-2.5 animate-pop text-xs">
         <div className="flex items-center justify-between">
           <span className="font-black text-[#9C3D1C] flex items-center gap-1">
             <Clock className="w-4 h-4 text-rose-500" />
@@ -207,8 +234,20 @@ export const DayDetailModal: React.FC<DayDetailModalProps> = ({
 
         {isFuture && (
           <div className="text-[10px] text-amber-800 bg-amber-50 px-2 py-1 rounded-lg border border-amber-200 font-bold">
-            📅 明日以降の予定のため固定で「仮予定（見込み）」として記録されます🐾（当日に確定できます）
+            📅 明日以降の予定のため固定で「仮予定（見込み）」として記録されます🐾（翌日以降にアプリを開くと確定できます）
           </div>
+        )}
+
+        {isToday && (
+          <label className="flex items-center gap-2 text-[11px] font-bold text-amber-900 bg-amber-50/90 px-2.5 py-1.5 rounded-lg border border-amber-200 cursor-pointer select-none">
+            <input
+              type="checkbox"
+              checked={otIsTentative}
+              onChange={(e) => setOtIsTentative(e.target.checked)}
+              className="w-3.5 h-3.5 rounded text-amber-500 focus:ring-amber-400"
+            />
+            <span>仮の残業予定にする（翌日以降に確定カードを表示）</span>
+          </label>
         )}
 
         {/* 分数直接入力 ＆ 保存ボタン */}
@@ -229,17 +268,17 @@ export const DayDetailModal: React.FC<DayDetailModalProps> = ({
           </div>
           <button
             type="button"
-            disabled={otInputMinutes === '' || Number(otInputMinutes) < 0}
-            onClick={() => handleSaveOvertime(targetPartner, Number(otInputMinutes), isOtHolidayWork)}
-            className="px-4 py-2.5 rounded-xl bg-linear-to-r from-rose-500 to-pink-500 hover:from-rose-600 hover:to-pink-600 disabled:opacity-40 text-white font-black text-xs shadow-md active:scale-95 transition-all shrink-0"
+            disabled={!isOtValid}
+            onClick={() => handleSaveOvertime(targetPartner, parsedOt, isOtHolidayWork)}
+            className="px-4 py-2.5 rounded-xl bg-gradient-to-r from-rose-500 to-pink-500 hover:from-rose-600 hover:to-pink-600 disabled:opacity-40 text-white font-black text-xs shadow-md active:scale-95 transition-all shrink-0"
           >
-            {Number(otInputMinutes) === 0 ? '0分で保存' : 'この分数で保存 ✨'}
+            {isOtValid && Math.round(parsedOt) === 0 ? '0分で保存' : 'この分数で保存 ✨'}
           </button>
         </div>
 
-        {otInputMinutes !== '' && Number(otInputMinutes) > 0 && (
+        {isOtValid && Math.round(parsedOt) > 0 && (
           <div className="text-[11px] font-black text-rose-600 pl-1">
-            ＝ {formatMinutesToJa(Number(otInputMinutes))}
+            ＝ {formatMinutesToJa(Math.round(parsedOt))}
             {isOtHolidayWork ? '（💼休日出勤）' : '（⏱️通常残業）'}
           </div>
         )}
@@ -358,15 +397,13 @@ export const DayDetailModal: React.FC<DayDetailModalProps> = ({
   const stampA = shiftA ? stampMap.get(shiftA.stampId) : undefined;
   const stampB = shiftB ? stampMap.get(shiftB.stampId) : undefined;
 
-  const isHolidayShift = (shift?: ShiftEntry) => {
-    if (!shift || shift.isHolidayWork) return false;
-    const p = stampMap.get(shift.stampId);
-    return Boolean(p?.isHoliday || (p && /休|有休|公休/.test(p.label)));
-  };
-  const isBothHoliday = isHolidayShift(shiftA) && isHolidayShift(shiftB);
+  const isBothHoliday =
+    isShiftConsideredHoliday(shiftA, stampA) && isShiftConsideredHoliday(shiftB, stampB);
 
   const dayEvents = Object.values(store.events || {})
-    .filter((e): e is ScheduleEvent => Boolean(e && !e.deletedAt && e.date === dateStr && (!e.privateFor || e.privateFor === activePartner)))
+    .filter((e): e is ScheduleEvent =>
+      Boolean(e && !e.deletedAt && !e.isTask && e.date === dateStr && isEventVisibleToPartner(e, activePartner))
+    )
     .sort((a, b) => {
       if (a.isAllDay !== b.isAllDay) return a.isAllDay ? -1 : 1;
       return (a.startTime || '00:00').localeCompare(b.startTime || '00:00');
@@ -495,16 +532,19 @@ export const DayDetailModal: React.FC<DayDetailModalProps> = ({
     const existing = editingEventId ? store.events[editingEventId] : undefined;
     const finalDate = (eventDate || dateStr).trim();
 
-    const effectivePrivateFor: PartnerId | undefined = isPrivate
-      ? (existing?.privateFor || activePartner)
-      : undefined;
+    const effectivePrivateFor: PartnerId | undefined =
+      isTask || isPrivate
+        ? (existing ? getEffectivePrivateFor(existing) || activePartner : activePartner)
+        : undefined;
+    const effectiveCategoryId: CalendarCategoryId = isTask ? activePartner : categoryId;
+    const finalCat = resolveCategoryInfo(effectiveCategoryId, store.categories, store.metadata);
 
     const newEvent: ScheduleEvent = {
       id: editingEventId || `ev_${Date.now()}_${Math.random().toString(36).slice(2, 7)}`,
       date: finalDate,
       title: title.trim(),
-      categoryId,
-      color: cat.accentColor,
+      categoryId: effectiveCategoryId,
+      color: finalCat.accentColor,
       isAllDay,
       startTime: isAllDay ? undefined : startTime,
       endTime: isAllDay ? undefined : endTime,
@@ -586,9 +626,10 @@ export const DayDetailModal: React.FC<DayDetailModalProps> = ({
           <button
             type="button"
             onClick={onClose}
-            className="p-2 rounded-2xl bg-stone-100 hover:bg-stone-200 text-stone-600"
+            className="px-3 py-2 rounded-2xl bg-stone-100 hover:bg-stone-200 text-stone-700 font-black flex items-center justify-center active:scale-95"
+            title="最小化・閉じる"
           >
-            <X className="w-5 h-5" />
+            <ChevronDown className="w-5 h-5 stroke-[2.75]" />
           </button>
         </div>
 
@@ -598,21 +639,9 @@ export const DayDetailModal: React.FC<DayDetailModalProps> = ({
           <div className="space-y-2.5">
             <div className="flex flex-wrap items-center justify-between gap-1.5">
               <h3 className="text-sm font-extrabold text-stone-800">
-                📅 この日の予定・タスク ({dayEvents.length}件)
+                📅 この日の予定 ({dayEvents.length}件)
               </h3>
               <div className="flex flex-wrap items-center gap-1">
-                <button
-                  type="button"
-                  onClick={() => {
-                    onClose();
-                    onOpenVoiceModal();
-                  }}
-                  className="px-2 py-1.5 rounded-2xl bg-[#B388EB] hover:bg-[#8C5EC7] text-white text-[11px] font-extrabold shadow-xs flex items-center gap-1"
-                >
-                  <Mic className="w-3 h-3" />
-                  <span>声で追加</span>
-                </button>
-
                 <button
                   type="button"
                   onClick={() => handleOpenNewForm(activePartner, 'task')}
@@ -681,7 +710,10 @@ export const DayDetailModal: React.FC<DayDetailModalProps> = ({
                   </span>
                   <button
                     type="button"
-                    onClick={() => setShowEventForm(false)}
+                    onClick={() => {
+                      setShowEventForm(false);
+                      setEditingEventId(null);
+                    }}
                     className="text-xs text-stone-400 hover:text-stone-600 font-bold"
                   >
                     閉じる
@@ -951,7 +983,16 @@ export const DayDetailModal: React.FC<DayDetailModalProps> = ({
                       </div>
 
                       {/* 現在の操作端末（activePartner）が通知対象に含まれている場合のみ、保存時Googleカレンダー起動チェックを表示 */}
-                      {notifyTarget === 'both' || notifyTarget === activePartner ? (
+                      {store.metadata?.googleCalendarSyncConfig?.enabled &&
+                      (store.metadata.googleCalendarSyncConfig.partnerAGasUrl ||
+                        store.metadata.googleCalendarSyncConfig.partnerBGasUrl) ? (
+                        <div className="text-[11px] font-extrabold text-[#1E6645] bg-[#E6F7EF] px-2.5 py-1.5 rounded-xl border border-[#52B788] flex items-center gap-1.5">
+                          <span>🔄</span>
+                          <span>
+                            Googleカレンダー自動双方向同期がONのため、保存するとバックグラウンドで自動的にGoogleカレンダーへ登録・更新されます✨
+                          </span>
+                        </div>
+                      ) : notifyTarget === 'both' || notifyTarget === activePartner ? (
                         <label className="flex items-center gap-1.5 pt-1 text-[11px] font-extrabold text-sky-900 cursor-pointer">
                           <input
                             type="checkbox"
@@ -1048,7 +1089,10 @@ export const DayDetailModal: React.FC<DayDetailModalProps> = ({
                       <div className="flex justify-center">
                         <button
                           type="button"
-                          onClick={() => setShowEventForm(false)}
+                          onClick={() => {
+                            setShowEventForm(false);
+                            setEditingEventId(null);
+                          }}
                           className="text-stone-400 hover:text-stone-600 text-xs font-bold py-1 px-3 rounded-lg hover:bg-stone-100 transition-colors"
                         >
                           キャンセルして閉じる
@@ -1061,7 +1105,7 @@ export const DayDetailModal: React.FC<DayDetailModalProps> = ({
             {/* 予定＆タスク一覧表示 */}
             {dayEvents.length === 0 ? (
               <div className="bg-white rounded-2xl p-4 text-center border border-dashed border-stone-200 text-xs text-stone-400">
-                この日の予定・タスクはまだありません🐾 上の「＋予定」「＋タスク」からすぐ登録できます。
+                この日の予定はまだありません🐾 上の「＋予定」からすぐ登録できます。（タスクは「タスク」カレンダーに表示されます）
               </div>
             ) : (
               <div className="space-y-2">
@@ -1131,6 +1175,12 @@ export const DayDetailModal: React.FC<DayDetailModalProps> = ({
                               <span className="px-2 py-0.5 rounded-full bg-purple-600 text-white text-[10px] font-black flex items-center gap-0.5 shadow-2xs">
                                 <Lock className="w-2.5 h-2.5 text-purple-200" />
                                 <span>🔒 じぶん限定</span>
+                              </span>
+                            )}
+
+                            {(ev.syncedFromGoogle || ev.googleCalSynced) && (
+                              <span className="px-2 py-0.5 rounded-full bg-[#E6F7EF] text-[#1E6645] border border-[#52B788]/50 text-[10px] font-extrabold flex items-center gap-0.5">
+                                <span>{ev.syncedFromGoogle ? '✨ Gemini/Google取込' : '🔄 Google同期済'}</span>
                               </span>
                             )}
                           </div>
@@ -1227,7 +1277,7 @@ export const DayDetailModal: React.FC<DayDetailModalProps> = ({
                     <span>{partnerA.avatar}</span>
                     <span>{partnerA.name}</span>
                   </span>
-                  {onUpdateShiftDetails && (
+                  {onUpdateShiftDetails && activePartner === 'partnerA' && (
                     <button
                       type="button"
                       onClick={() => handleOpenOvertimeEditor('partnerA')}
@@ -1264,11 +1314,11 @@ export const DayDetailModal: React.FC<DayDetailModalProps> = ({
                       🌙 夜バ
                     </span>
                   )}
-                  {(getShiftHolidayWorkMinutes(shiftA) > 0 || getShiftOvertimeMinutes(shiftA) > 0) && (() => {
+                  {activePartner === 'partnerA' && (getShiftHolidayWorkMinutes(shiftA) > 0 || getShiftOvertimeMinutes(shiftA) > 0) && (() => {
                     const hw = getShiftHolidayWorkMinutes(shiftA);
                     const ot = getShiftOvertimeMinutes(shiftA);
-                    const isTentative = Boolean((ot > 0 && shiftA?.isTentativeOvertime) || (hw > 0 && shiftA?.isTentativeHolidayWork));
-                    const todayStr = new Date().toISOString().split('T')[0];
+                    const isTentative = isShiftTentativeOvertime(shiftA) || isShiftTentativeHolidayWork(shiftA);
+                    const todayStr = getLocalTodayStr();
                     const isFuture = dateStr > todayStr;
                     return (
                       <div className="flex items-center gap-1.5 flex-wrap">
@@ -1292,21 +1342,21 @@ export const DayDetailModal: React.FC<DayDetailModalProps> = ({
                                 overtimeStatus: 'confirmed',
                               });
                             }}
-                            className="px-2 py-0.5 rounded-lg bg-linear-to-r from-rose-500 to-pink-500 hover:from-rose-600 hover:to-pink-600 text-white font-extrabold text-[10px] shadow-2xs active:scale-95 transition-all"
+                            className="px-2 py-0.5 rounded-lg bg-gradient-to-r from-rose-500 to-pink-500 hover:from-rose-600 hover:to-pink-600 text-white font-extrabold text-[10px] shadow-2xs active:scale-95 transition-all"
                           >
                             ✨ 実残業を確定
                           </button>
                         )}
                         {isTentative && isFuture && (
                           <span className="text-[9px] font-bold text-amber-700 bg-amber-50 px-1.5 py-0.5 rounded border border-amber-200">
-                            💡 未来日のため仮登録中（当日に確認カードが出ます🐾）
+                            💡 未来日のため仮登録中（翌日以降に確認カードが出ます🐾）
                           </span>
                         )}
                       </div>
                     );
                   })()}
                 </div>
-                {editingOtPartner === 'partnerA' && renderOvertimeEditor('partnerA')}
+                {activePartner === 'partnerA' && editingOtPartner === 'partnerA' && renderOvertimeEditor('partnerA')}
                 {shiftA && renderAuditAndReadStatus(shiftA.createdBy, shiftA.createdAt, shiftA.updatedAt)}
               </div>
 
@@ -1317,7 +1367,7 @@ export const DayDetailModal: React.FC<DayDetailModalProps> = ({
                     <span>{partnerB.avatar}</span>
                     <span>{partnerB.name}</span>
                   </span>
-                  {onUpdateShiftDetails && (
+                  {onUpdateShiftDetails && activePartner === 'partnerB' && (
                     <button
                       type="button"
                       onClick={() => handleOpenOvertimeEditor('partnerB')}
@@ -1354,11 +1404,11 @@ export const DayDetailModal: React.FC<DayDetailModalProps> = ({
                       🌙 夜バ
                     </span>
                   )}
-                  {(getShiftHolidayWorkMinutes(shiftB) > 0 || getShiftOvertimeMinutes(shiftB) > 0) && (() => {
+                  {activePartner === 'partnerB' && (getShiftHolidayWorkMinutes(shiftB) > 0 || getShiftOvertimeMinutes(shiftB) > 0) && (() => {
                     const hw = getShiftHolidayWorkMinutes(shiftB);
                     const ot = getShiftOvertimeMinutes(shiftB);
-                    const isTentative = Boolean((ot > 0 && shiftB?.isTentativeOvertime) || (hw > 0 && shiftB?.isTentativeHolidayWork));
-                    const todayStr = new Date().toISOString().split('T')[0];
+                    const isTentative = isShiftTentativeOvertime(shiftB) || isShiftTentativeHolidayWork(shiftB);
+                    const todayStr = getLocalTodayStr();
                     const isFuture = dateStr > todayStr;
                     return (
                       <div className="flex items-center gap-1.5 flex-wrap">
@@ -1382,21 +1432,21 @@ export const DayDetailModal: React.FC<DayDetailModalProps> = ({
                                 overtimeStatus: 'confirmed',
                               });
                             }}
-                            className="px-2 py-0.5 rounded-lg bg-linear-to-r from-rose-500 to-pink-500 hover:from-rose-600 hover:to-pink-600 text-white font-extrabold text-[10px] shadow-2xs active:scale-95 transition-all"
+                            className="px-2 py-0.5 rounded-lg bg-gradient-to-r from-rose-500 to-pink-500 hover:from-rose-600 hover:to-pink-600 text-white font-extrabold text-[10px] shadow-2xs active:scale-95 transition-all"
                           >
                             ✨ 実残業を確定
                           </button>
                         )}
                         {isTentative && isFuture && (
                           <span className="text-[9px] font-bold text-amber-700 bg-amber-50 px-1.5 py-0.5 rounded border border-amber-200">
-                            💡 未来日のため仮登録中（当日に確認カードが出ます🐾）
+                            💡 未来日のため仮登録中（翌日以降に確認カードが出ます🐾）
                           </span>
                         )}
                       </div>
                     );
                   })()}
                 </div>
-                {editingOtPartner === 'partnerB' && renderOvertimeEditor('partnerB')}
+                {activePartner === 'partnerB' && editingOtPartner === 'partnerB' && renderOvertimeEditor('partnerB')}
                 {shiftB && renderAuditAndReadStatus(shiftB.createdBy, shiftB.createdAt, shiftB.updatedAt)}
               </div>
             </div>
@@ -1407,7 +1457,7 @@ export const DayDetailModal: React.FC<DayDetailModalProps> = ({
                 <button
                   type="button"
                   onClick={() => handleOpenOvertimeEditor(activePartner)}
-                  className="w-full py-2.5 px-3 rounded-xl bg-linear-to-r from-rose-500 via-pink-500 to-rose-500 hover:from-rose-600 hover:to-pink-600 active:scale-95 text-white font-black text-xs shadow-md flex items-center justify-center gap-1.5 transition-all"
+                  className="w-full py-2.5 px-3 rounded-xl bg-gradient-to-r from-rose-500 via-pink-500 to-rose-500 hover:from-rose-600 hover:to-pink-600 active:scale-95 text-white font-black text-xs shadow-md flex items-center justify-center gap-1.5 transition-all"
                 >
                   <Clock className="w-4 h-4 text-amber-300" />
                   <span>⏱️ {currentPartnerInfo.name}の残業・休日出勤を入力する</span>
