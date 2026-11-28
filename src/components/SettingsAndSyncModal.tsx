@@ -1045,7 +1045,7 @@ export const SettingsAndSyncModal: React.FC<SettingsAndSyncModalProps> = ({
                 </div>
 
                 <p className="text-[11px] text-stone-600 leading-relaxed">
-                  初めてURLを開いた端末はまっさらな状態で起動します。ふたりのカレンダーデータを共有するには、合言葉（例：<strong>ゆうとさや</strong>）を入力してください。
+                  初めてURLを開いた端末はまっさらな状態で起動します。ふたりのカレンダーデータを共有するには、ふたりの合言葉を入力してください。
                 </p>
 
                 <div className="flex flex-wrap gap-2">
@@ -1113,7 +1113,7 @@ export const SettingsAndSyncModal: React.FC<SettingsAndSyncModalProps> = ({
                 <div className="p-3 rounded-2xl bg-[#EAF7FA] border border-[#BCEBF5] flex items-center gap-2.5 text-stone-700">
                   <span className="text-xl shrink-0">🔓</span>
                   <div className="text-[11px] font-bold leading-relaxed">
-                    <strong>パスワード入力不要！</strong> 初回に合言葉（ゆうとさや）を入力するだけで、以後はパスワード入力なしでずっと同じカレンダーが共有されます✨
+                    <strong>パスワード入力不要！</strong> 初回にふたりの合言葉を入力するだけで、以後はパスワード入力なしでずっと同じカレンダーが共有されます✨
                   </div>
                 </div>
 
@@ -1124,14 +1124,14 @@ export const SettingsAndSyncModal: React.FC<SettingsAndSyncModalProps> = ({
                   <p className="text-[11px] font-bold">
                     ① 下のボタンで<strong>パートナーにLINEで招待URLを送る</strong>（またはQRコードを読み取ってもらう）
                     <br />
-                    ② パートナーが開いて、合言葉<strong>「ゆうとさや」</strong>を入力するだけでふたりのカレンダーが同期されます✨
+                    ② パートナーが開いて、ふたりの合言葉を入力するだけでふたりのカレンダーが同期されます✨
                   </p>
                 </div>
 
                 <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
                   <a
                     href={`https://line.me/R/share?text=${encodeURIComponent(
-                      `🐻💕🐰 ふたりの共有シフト＆予定カレンダー「ペアカレ」\nこの招待リンクを開いて、合言葉【ゆうとさや】を入れてね👇\n${inviteUrl}`
+                      `🐻💕🐰 ふたりの共有シフト＆予定カレンダー「ペアカレ」\nこの招待リンクを開いて、ふたりの合言葉を入れてね👇\n${inviteUrl}`
                     )}`}
                     target="_blank"
                     rel="noreferrer"

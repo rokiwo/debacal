@@ -125,7 +125,7 @@ export const SharedKeywordModal: React.FC<SharedKeywordModalProps> = ({
                   setKeyword(e.target.value);
                   if (errorMsg) setErrorMsg(null);
                 }}
-                placeholder="例: ゆうとさや"
+                placeholder="ふたりの合言葉を入力"
                 autoFocus
                 className="w-full px-4 py-3 rounded-2xl border-2 border-[#FFC2D1] bg-white font-black text-base text-stone-800 placeholder:text-stone-300 focus:border-[#FF8FAB] focus:outline-none shadow-inner disabled:opacity-60"
               />
