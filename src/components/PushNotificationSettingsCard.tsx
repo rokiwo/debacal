@@ -200,6 +200,28 @@ export const PushNotificationSettingsCard: React.FC<PushNotificationSettingsCard
             </div>
           )}
 
+          {/* 現在のブラウザ通知ステータス */}
+          <div className="flex items-center justify-between px-2.5 py-1.5 rounded-xl bg-stone-50 border border-stone-200/80 text-[10px] font-bold text-stone-500">
+            <span>ブラウザ通知権限</span>
+            <span
+              className={
+                support.permission === 'granted'
+                  ? 'text-emerald-700 font-black'
+                  : support.permission === 'denied'
+                  ? 'text-rose-600 font-black'
+                  : 'text-amber-700 font-black'
+              }
+            >
+              {support.permission === 'granted'
+                ? '✅ 許可済 (granted)'
+                : support.permission === 'denied'
+                ? '🚫 ブロック中 (denied)'
+                : support.permission === 'default'
+                ? '⚠️ 未許可 (default)'
+                : '❌ 非対応'}
+            </span>
+          </div>
+
           {/* マスターON/OFF ＆ テスト通知 */}
           <div className="flex flex-wrap items-center gap-2">
             <button

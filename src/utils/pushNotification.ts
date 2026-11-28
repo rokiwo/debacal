@@ -139,10 +139,20 @@ export async function requestNotificationPermissionOnly(): Promise<NotificationP
   if (Notification.permission === 'denied') {
     throw new Error('通知がブロックされています。ブラウザまたはスマホ設定からこのサイトの通知を「許可」に変更してください。');
   }
+  const reqPromise = new Promise<NotificationPermission>((resolve, reject) => {
+    try {
+      const maybePromise = Notification.requestPermission((result) => resolve(result));
+      if (maybePromise && typeof maybePromise.then === 'function') {
+        maybePromise.then(resolve, reject);
+      }
+    } catch (e) {
+      reject(e);
+    }
+  });
   return withTimeout(
-    Notification.requestPermission(),
-    15000,
-    '通知許可の確認がタイムアウトしました。ブラウザのアドレスバー付近の通知アイコンをご確認ください。'
+    reqPromise,
+    12000,
+    `通知許可の確認がタイムアウトしました（現在の権限: ${Notification.permission}）。ブラウザ本体のURL欄左の鍵マークから通知を「許可」にしてください。`
   );
 }
 
@@ -217,6 +227,7 @@ export async function sendLocalTestNotification(
   }
 
   const reg = await ensureServiceWorkerReady();
+  let swError: unknown = null;
   if (reg && typeof reg.showNotification === 'function') {
     try {
       await withTimeout(
@@ -227,21 +238,32 @@ export async function sendLocalTestNotification(
           tag: 'debacal-test',
           data: { url: './' },
         }),
-        3500,
-        'SW通知タイムアウト'
+        4000,
+        'Service Worker の通知表示がタイムアウトしました'
       );
       return;
-    } catch {
-      // フォールバックへ
+    } catch (err) {
+      swError = err;
     }
   }
 
-  // デスクトップ／一部ブラウザ用フォールバック
-  new Notification(title, {
-    body,
-    icon: './icon-192.png',
-    tag: 'debacal-test',
-  });
+  try {
+    // デスクトップ／一部ブラウザ用フォールバック
+    new Notification(title, {
+      body,
+      icon: './icon-192.png',
+      tag: 'debacal-test',
+    });
+  } catch (err) {
+    if (swError instanceof Error) {
+      throw swError;
+    }
+    throw new Error(
+      `通知の表示に失敗しました（権限: ${Notification.permission} / SW: ${
+        reg ? (reg.active ? 'active' : 'waiting') : 'none'
+      } / ${err instanceof Error ? err.message : String(err)}）`
+    );
+  }
 }
 
 /**
