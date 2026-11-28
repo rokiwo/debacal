@@ -356,11 +356,11 @@ export const TopHeader: React.FC<TopHeaderProps> = ({
           </div>
         </div>
 
-        {/* 2段目：ふたりの集計（残業時間・休一致・予定確認）※上段に更新・設定が移ったため広々と重ならずに表示 */}
+        {/* 2段目：ふたりの集計（残業・休一致・予定）＆ 検索・表示（スマホ幅に余裕で収まるスリム設計） */}
         <div className="relative">
-          <div className="flex items-center justify-between gap-1 sm:gap-2 overflow-x-auto no-scrollbar py-0.5">
+          <div className="flex items-center justify-between gap-1 sm:gap-2 py-0.5">
             {/* 左側：⏱️残業時間 ＆ ✨休一致 ＆ 💌パートナー予定 ＆ ✅既読 */}
-            <div className="flex items-center gap-1 sm:gap-1.5 shrink-0">
+            <div className="flex items-center gap-1 sm:gap-1.5 min-w-0 overflow-x-auto no-scrollbar">
               {/* ⏱️ 今月の残業時間バッジ（操作中のパートナーのみ表示） */}
               <div className="shrink-0">
                 {(() => {
@@ -373,16 +373,17 @@ export const TopHeader: React.FC<TopHeaderProps> = ({
                         setShowOvertimePopup(!showOvertimePopup);
                         setShowHolidayPopup(false);
                       }}
-                      className="flex items-center gap-1 px-2.5 py-1 rounded-xl bg-[#FFF6D6] hover:bg-[#FFE8A3] border border-[#FFE28A] text-[#8A5A00] text-xs font-black shadow-2xs active:scale-95 transition-all"
+                      className="flex items-center gap-0.5 sm:gap-1 px-1.5 sm:px-2.5 py-1 rounded-xl bg-[#FFF6D6] hover:bg-[#FFE8A3] border border-[#FFE28A] text-[#8A5A00] text-[11px] sm:text-xs font-black shadow-2xs active:scale-95 transition-all"
                       title={`${currentPartner.name}の今月の残業時間・休日出勤時間・バイト回数を確認`}
                     >
-                      <Timer className="w-3.5 h-3.5 text-[#D49600] shrink-0" />
-                      <span>{currentPartner.avatar} 残業</span>
+                      <Timer className="w-3 h-3 sm:w-3.5 sm:h-3.5 text-[#D49600] shrink-0" />
+                      <span className="hidden sm:inline">{currentPartner.avatar}</span>
+                      <span>残業</span>
                       <span className="font-black">
                         {activeSum.totalExtraMinutes}分
                       </span>
                       {activeSum.tentativeExtraMinutes > 0 && (
-                        <span className="text-[10px] font-extrabold text-[#D49600] opacity-90">
+                        <span className="hidden sm:inline text-[10px] font-extrabold text-[#D49600] opacity-90">
                           (+仮{activeSum.tentativeExtraMinutes}分)
                         </span>
                       )}
@@ -399,12 +400,12 @@ export const TopHeader: React.FC<TopHeaderProps> = ({
                     setShowHolidayPopup(!showHolidayPopup);
                     setShowOvertimePopup(false);
                   }}
-                  className="flex items-center gap-1 px-2.5 py-1 rounded-xl bg-[#FFE5EC] hover:bg-[#FFD1DC] border border-[#FFC2D1] text-[#9E2A47] text-xs font-black shadow-2xs active:scale-95 transition-all"
+                  className="flex items-center gap-0.5 sm:gap-1 px-1.5 sm:px-2.5 py-1 rounded-xl bg-[#FFE5EC] hover:bg-[#FFD1DC] border border-[#FFC2D1] text-[#9E2A47] text-[11px] sm:text-xs font-black shadow-2xs active:scale-95 transition-all"
                   title="ふたり共通のお休み日"
                 >
                   <Sparkles className="w-3 h-3 text-[#FF8FAB] shrink-0" />
                   <span>休一致</span>
-                  <span className="px-1.5 py-0.2 rounded-full bg-white text-[#D63864] font-black text-xs">
+                  <span className="px-1 sm:px-1.5 py-0.2 rounded-full bg-white text-[#D63864] font-black text-[10px] sm:text-xs">
                     {matchedHolidays.length}
                   </span>
                 </button>
@@ -415,7 +416,7 @@ export const TopHeader: React.FC<TopHeaderProps> = ({
                 <button
                   type="button"
                   onClick={onOpenPartnerEvents}
-                  className={`flex items-center gap-1 px-2 sm:px-2.5 py-1 rounded-xl text-xs font-black shadow-2xs active:scale-95 transition-all border shrink-0 ${
+                  className={`flex items-center gap-0.5 sm:gap-1 px-1.5 sm:px-2.5 py-1 rounded-xl text-[11px] sm:text-xs font-black shadow-2xs active:scale-95 transition-all border shrink-0 ${
                     partnerNewCount > 0
                       ? 'bg-gradient-to-r from-rose-500 to-[#FF8FAB] text-white border-rose-300 ring-2 ring-rose-200 animate-pulse'
                       : 'bg-white hover:bg-stone-50 text-stone-700 border-stone-200'
@@ -423,10 +424,10 @@ export const TopHeader: React.FC<TopHeaderProps> = ({
                   title={`${otherPartner.name}が打った予定・シフトを確認`}
                 >
                   <span>💌</span>
-                  <span className="hidden min-[370px]:inline">{otherPartner.name}の</span>
+                  <span className="hidden min-[430px]:inline">{otherPartner.name}の</span>
                   <span>予定</span>
                   {partnerNewCount > 0 && (
-                    <span className="px-1.5 py-0.2 rounded-full bg-white text-rose-600 text-[10px] font-black">
+                    <span className="px-1 py-0.2 rounded-full bg-white text-rose-600 text-[10px] font-black">
                       {partnerNewCount}
                     </span>
                   )}
@@ -438,7 +439,7 @@ export const TopHeader: React.FC<TopHeaderProps> = ({
                 <button
                   type="button"
                   onClick={onMarkSeenNow}
-                  className="hidden min-[420px]:flex items-center gap-0.5 px-2 py-1 rounded-xl bg-white hover:bg-emerald-50 text-emerald-600 border border-emerald-300 text-[11px] font-black shadow-2xs active:scale-95 transition-all shrink-0"
+                  className="hidden sm:flex items-center gap-0.5 px-2 py-1 rounded-xl bg-white hover:bg-emerald-50 text-emerald-600 border border-emerald-300 text-[11px] font-black shadow-2xs active:scale-95 transition-all shrink-0"
                   title="相手の新着予定をすべて既読にする"
                 >
                   <CheckCircle2 className="w-3.5 h-3.5 text-emerald-500" />
@@ -448,40 +449,44 @@ export const TopHeader: React.FC<TopHeaderProps> = ({
             </div>
 
             {/* 右側：🔍 検索 ＆ 🎛️ 絞り込み/表示トグル ＆ 🔑 未共有 */}
-            <div className="flex items-center gap-1 shrink-0 pl-1">
+            <div className="flex items-center gap-1 shrink-0">
               {onOpenSearch && (
                 <button
                   type="button"
                   onClick={onOpenSearch}
-                  className="flex items-center gap-1 px-2 py-1 rounded-xl bg-white hover:bg-stone-50 text-stone-700 border border-stone-200 text-xs font-black shadow-2xs active:scale-95 transition-all shrink-0"
+                  className="flex items-center gap-1 p-1.5 sm:px-2 sm:py-1 rounded-xl bg-white hover:bg-stone-50 text-stone-700 border border-stone-200 text-xs font-black shadow-2xs active:scale-95 transition-all shrink-0"
                   title="予定・タスク・買い物をキーワード検索"
+                  aria-label="検索"
                 >
                   <Search className="w-3.5 h-3.5" style={{ color: 'var(--pc-accent)' }} />
-                  <span className="hidden min-[400px]:inline">検索</span>
+                  <span className="hidden sm:inline">検索</span>
                 </button>
               )}
 
               <button
                 type="button"
                 onClick={() => setShowFilterRow(!showFilterRow)}
-                className={`flex items-center gap-1 px-2 py-1 rounded-xl text-xs font-black shadow-2xs active:scale-95 transition-all border shrink-0 ${
+                className={`flex items-center gap-1 p-1.5 sm:px-2 sm:py-1 rounded-xl text-xs font-black shadow-2xs active:scale-95 transition-all border shrink-0 ${
                   showFilterRow || filterCategory !== 'all' || isExpandedView || showShiftTimeInCell
                     ? 'pc-accent-soft border-transparent'
                     : 'bg-white hover:bg-stone-50 text-stone-600 border-stone-200'
                 }`}
                 title="予定の絞り込み・表示切替を開く"
+                aria-label="絞り込み・表示"
               >
                 <SlidersHorizontal className="w-3.5 h-3.5" />
-                <span className="text-[10px] sm:text-xs">
-                  {filterCategory !== 'all' ? '絞込中' : '表示'}
-                </span>
+                {filterCategory !== 'all' ? (
+                  <span className="text-[10px] sm:text-xs">絞込中</span>
+                ) : (
+                  <span className="hidden sm:inline text-xs">表示</span>
+                )}
               </button>
 
               {!isShared && onOpenSharedKeywordModal && (
                 <button
                   type="button"
                   onClick={onOpenSharedKeywordModal}
-                  className="px-2 py-1 rounded-xl pc-accent-grad text-white text-[10px] sm:text-xs font-black shadow-xs flex items-center gap-1 active:scale-95 animate-pulse shrink-0"
+                  className="px-1.5 sm:px-2 py-1 rounded-xl pc-accent-grad text-white text-[10px] sm:text-xs font-black shadow-xs flex items-center gap-0.5 active:scale-95 animate-pulse shrink-0"
                   title="合言葉を入力してカレンダーを共有"
                 >
                   <span>🔑</span>
