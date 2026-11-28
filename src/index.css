@@ -89,6 +89,10 @@
   body {
     overscroll-behavior-y: none;
     -webkit-overflow-scrolling: touch;
+    background-color: var(--pc-bg);
+  }
+  [data-theme='midnight'] {
+    color-scheme: dark;
   }
   body {
     font-family: 'Zen Maru Gothic', 'M PLUS Rounded 1c', -apple-system, BlinkMacSystemFont,

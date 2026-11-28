@@ -82,10 +82,14 @@ export function applyThemeToDocument(themeId: AppThemeId): void {
   if (typeof document === 'undefined') return;
   const resolved = APP_THEMES.find((t) => t.id === themeId) || APP_THEMES[0];
   document.documentElement.setAttribute('data-theme', resolved.id);
-  const meta = document.querySelector('meta[name="theme-color"]');
-  if (meta) {
-    meta.setAttribute('content', resolved.metaThemeColor);
-  }
+  document.documentElement.style.backgroundColor = resolved.swatchBg;
+  document.documentElement.style.colorScheme = resolved.id === 'midnight' ? 'dark' : 'light';
+  const existingMetas = document.querySelectorAll('meta[name="theme-color"]');
+  existingMetas.forEach((m) => m.remove());
+  const meta = document.createElement('meta');
+  meta.setAttribute('name', 'theme-color');
+  meta.setAttribute('content', resolved.metaThemeColor);
+  document.head.appendChild(meta);
 }
 
 export function saveAndApplyTheme(themeId: AppThemeId): void {
