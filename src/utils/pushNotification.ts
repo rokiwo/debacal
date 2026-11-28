@@ -92,20 +92,58 @@ function urlBase64ToUint8Array(base64String: string): Uint8Array {
   return outputArray;
 }
 
-async function ensureServiceWorkerReady(): Promise<ServiceWorkerRegistration> {
-  const existing = await navigator.serviceWorker.getRegistration('./');
-  if (existing) {
-    return navigator.serviceWorker.ready;
+function withTimeout<T>(promise: Promise<T>, ms: number, timeoutMsg: string): Promise<T> {
+  return new Promise<T>((resolve, reject) => {
+    const timer = window.setTimeout(() => reject(new Error(timeoutMsg)), ms);
+    promise.then(
+      (val) => {
+        window.clearTimeout(timer);
+        resolve(val);
+      },
+      (err) => {
+        window.clearTimeout(timer);
+        reject(err);
+      }
+    );
+  });
+}
+
+async function ensureServiceWorkerReady(): Promise<ServiceWorkerRegistration | null> {
+  if (typeof navigator === 'undefined' || !('serviceWorker' in navigator)) return null;
+  try {
+    let reg = await navigator.serviceWorker.getRegistration('./');
+    if (!reg) {
+      reg = await navigator.serviceWorker.register('./sw.js');
+    }
+    if (reg.active) return reg;
+    try {
+      const readyReg = await withTimeout(
+        navigator.serviceWorker.ready,
+        3500,
+        'Service Worker の起動がタイムアウトしました'
+      );
+      return readyReg;
+    } catch {
+      return reg;
+    }
+  } catch {
+    return null;
   }
-  await navigator.serviceWorker.register('./sw.js');
-  return navigator.serviceWorker.ready;
 }
 
 export async function requestNotificationPermissionOnly(): Promise<NotificationPermission> {
   if (typeof window === 'undefined' || !('Notification' in window)) {
     throw new Error('このブラウザは通知に対応していません。');
   }
-  return Notification.requestPermission();
+  if (Notification.permission === 'granted') return 'granted';
+  if (Notification.permission === 'denied') {
+    throw new Error('通知がブロックされています。ブラウザまたはスマホ設定からこのサイトの通知を「許可」に変更してください。');
+  }
+  return withTimeout(
+    Notification.requestPermission(),
+    15000,
+    '通知許可の確認がタイムアウトしました。ブラウザのアドレスバー付近の通知アイコンをご確認ください。'
+  );
 }
 
 export async function subscribeDevicePush(
@@ -116,19 +154,27 @@ export async function subscribeDevicePush(
     throw new Error('通知が許可されませんでした。スマホのブラウザ／アプリ設定から通知を許可してください。');
   }
 
-  const reg = await ensureServiceWorkerReady();
   const cleanKey = (vapidPublicKey || '').trim();
-  if (!cleanKey || !('pushManager' in reg)) {
-    // リレー/VAPID未設定でも、通知許可＋テスト通知までは端末単体で有効化可能
+  if (!cleanKey) {
+    // リレー/VAPID未設定ならService Worker待ちで固めず即ON完了
+    return null;
+  }
+
+  const reg = await ensureServiceWorkerReady();
+  if (!reg || !('pushManager' in reg)) {
     return null;
   }
 
   let sub = await reg.pushManager.getSubscription();
   if (!sub) {
-    sub = await reg.pushManager.subscribe({
-      userVisibleOnly: true,
-      applicationServerKey: urlBase64ToUint8Array(cleanKey) as unknown as BufferSource,
-    });
+    sub = await withTimeout(
+      reg.pushManager.subscribe({
+        userVisibleOnly: true,
+        applicationServerKey: urlBase64ToUint8Array(cleanKey) as unknown as BufferSource,
+      }),
+      5000,
+      'プッシュ購読の登録がタイムアウトしました。VAPID公開鍵が正しいかご確認ください。'
+    );
   }
   const json = sub.toJSON();
   if (!json.endpoint || !json.keys?.p256dh || !json.keys?.auth) {
@@ -146,16 +192,20 @@ export async function subscribeDevicePush(
 
 export async function unsubscribeDevicePush(): Promise<void> {
   if (typeof navigator === 'undefined' || !('serviceWorker' in navigator)) return;
-  const reg = await navigator.serviceWorker.getRegistration('./');
-  if (!reg || !('pushManager' in reg)) return;
-  const sub = await reg.pushManager.getSubscription();
-  if (sub) {
-    await sub.unsubscribe().catch(() => {});
+  try {
+    const reg = await navigator.serviceWorker.getRegistration('./');
+    if (!reg || !('pushManager' in reg)) return;
+    const sub = await reg.pushManager.getSubscription();
+    if (sub) {
+      await withTimeout(sub.unsubscribe(), 3000, 'unsubscribe timeout').catch(() => {});
+    }
+  } catch {
+    // ignore
   }
 }
 
 /**
- * 端末単体で今すぐ通知が届くか確認できるテスト通知（Service Worker経由でAndroid/iPhone PWA両対応）
+ * 端末単体で今すぐ通知が届くか確認できるテスト通知（Service Worker優先＋直接Notificationフォールバックで絶対に固まらない）
  */
 export async function sendLocalTestNotification(
   title = '🔔 デバカレ テスト通知',
@@ -165,13 +215,32 @@ export async function sendLocalTestNotification(
   if (perm !== 'granted') {
     throw new Error('通知が許可されていません。端末の設定で通知を許可してください。');
   }
+
   const reg = await ensureServiceWorkerReady();
-  await reg.showNotification(title, {
+  if (reg && typeof reg.showNotification === 'function') {
+    try {
+      await withTimeout(
+        reg.showNotification(title, {
+          body,
+          icon: './icon-192.png',
+          badge: './icon-192.png',
+          tag: 'debacal-test',
+          data: { url: './' },
+        }),
+        3500,
+        'SW通知タイムアウト'
+      );
+      return;
+    } catch {
+      // フォールバックへ
+    }
+  }
+
+  // デスクトップ／一部ブラウザ用フォールバック
+  new Notification(title, {
     body,
     icon: './icon-192.png',
-    badge: './icon-192.png',
     tag: 'debacal-test',
-    data: { url: './' },
   });
 }
 
