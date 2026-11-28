@@ -21,6 +21,7 @@ import {
 } from '../types/calendar';
 import { getLocalTodayStr, isEventVisibleToPartner } from '../utils/presets';
 import { splitShoppingTitleAndQuantity } from '../utils/googleCalendar';
+import { useSheetSwipeDismiss } from '../utils/useSheetSwipeDismiss';
 
 interface ShoppingListModalProps {
   events: Record<string, ScheduleEvent>;
@@ -334,6 +335,8 @@ export const ShoppingListModal: React.FC<ShoppingListModalProps> = ({
     return CATEGORY_DEFS.find((c) => c.id === catId) || CATEGORY_DEFS[0];
   };
 
+  const swipe = useSheetSwipeDismiss(onClose);
+
   return (
     <div
       className="fixed inset-0 z-50 pc-modal-backdrop flex items-end sm:items-center justify-center p-0 sm:p-4"
@@ -341,8 +344,15 @@ export const ShoppingListModal: React.FC<ShoppingListModalProps> = ({
     >
       <div
         onClick={(e) => e.stopPropagation()}
+        style={swipe.sheetStyle}
         className="pc-modal-sheet w-full max-w-xl rounded-t-[28px] sm:rounded-[28px] max-h-[92dvh] flex flex-col overflow-hidden animate-sheet pb-[env(safe-area-inset-bottom)]"
       >
+        <div
+          onTouchStart={swipe.handleTouchStart}
+          onTouchMove={swipe.handleTouchMove}
+          onTouchEnd={swipe.handleTouchEnd}
+          className="touch-none select-none shrink-0"
+        >
         <div className="pc-sheet-handle sm:hidden" />
         {/* ヘッダー */}
         <div className="pc-modal-header px-3.5 py-2.5 flex items-center justify-between gap-2 shrink-0">
@@ -385,6 +395,7 @@ export const ShoppingListModal: React.FC<ShoppingListModalProps> = ({
               <X className="w-5 h-5" />
             </button>
           </div>
+        </div>
         </div>
 
         {/* メインコンテンツ */}

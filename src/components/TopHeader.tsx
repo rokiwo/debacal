@@ -15,6 +15,8 @@ import {
   Camera,
   Palette,
   Check,
+  Search,
+  SlidersHorizontal,
 } from 'lucide-react';
 import { APP_THEMES, AppThemeId } from '../utils/theme';
 import {
@@ -89,6 +91,7 @@ interface TopHeaderProps {
   onOpenPartnerEvents?: () => void;
   uiTheme?: AppThemeId;
   onChangeUiTheme?: (theme: AppThemeId) => void;
+  onOpenSearch?: () => void;
 }
 
 export function formatLastSeen(isoStr?: string): string {
@@ -154,11 +157,13 @@ export const TopHeader: React.FC<TopHeaderProps> = ({
   onOpenPartnerEvents,
   uiTheme = 'sakura',
   onChangeUiTheme,
+  onOpenSearch,
 }) => {
   const [showHolidayPopup, setShowHolidayPopup] = useState(false);
   const [showOvertimePopup, setShowOvertimePopup] = useState(false);
   const [showMonthPicker, setShowMonthPicker] = useState(false);
   const [showThemePicker, setShowThemePicker] = useState(false);
+  const [showFilterRow, setShowFilterRow] = useState(false);
 
   const partnerA = metadata.partners.partnerA;
   const partnerB = metadata.partners.partnerB;
@@ -442,20 +447,48 @@ export const TopHeader: React.FC<TopHeaderProps> = ({
               )}
             </div>
 
-            {/* 右側：🔑 合言葉で共有ボタン（未共有の場合にのみ表示） */}
-            {!isShared && onOpenSharedKeywordModal && (
-              <div className="flex items-center gap-1 shrink-0 pl-1">
+            {/* 右側：🔍 検索 ＆ 🎛️ 絞り込み/表示トグル ＆ 🔑 未共有 */}
+            <div className="flex items-center gap-1 shrink-0 pl-1">
+              {onOpenSearch && (
+                <button
+                  type="button"
+                  onClick={onOpenSearch}
+                  className="flex items-center gap-1 px-2 py-1 rounded-xl bg-white hover:bg-stone-50 text-stone-700 border border-stone-200 text-xs font-black shadow-2xs active:scale-95 transition-all shrink-0"
+                  title="予定・タスク・買い物をキーワード検索"
+                >
+                  <Search className="w-3.5 h-3.5" style={{ color: 'var(--pc-accent)' }} />
+                  <span className="hidden min-[400px]:inline">検索</span>
+                </button>
+              )}
+
+              <button
+                type="button"
+                onClick={() => setShowFilterRow(!showFilterRow)}
+                className={`flex items-center gap-1 px-2 py-1 rounded-xl text-xs font-black shadow-2xs active:scale-95 transition-all border shrink-0 ${
+                  showFilterRow || filterCategory !== 'all' || isExpandedView || showShiftTimeInCell
+                    ? 'pc-accent-soft border-transparent'
+                    : 'bg-white hover:bg-stone-50 text-stone-600 border-stone-200'
+                }`}
+                title="予定の絞り込み・表示切替を開く"
+              >
+                <SlidersHorizontal className="w-3.5 h-3.5" />
+                <span className="text-[10px] sm:text-xs">
+                  {filterCategory !== 'all' ? '絞込中' : '表示'}
+                </span>
+              </button>
+
+              {!isShared && onOpenSharedKeywordModal && (
                 <button
                   type="button"
                   onClick={onOpenSharedKeywordModal}
-                  className="px-2 py-1 rounded-xl bg-gradient-to-r from-[#FF8FAB] to-[#B388EB] text-white text-[10px] sm:text-xs font-black shadow-xs flex items-center gap-1 active:scale-95 animate-pulse shrink-0"
+                  className="px-2 py-1 rounded-xl pc-accent-grad text-white text-[10px] sm:text-xs font-black shadow-xs flex items-center gap-1 active:scale-95 animate-pulse shrink-0"
                   title="合言葉を入力してカレンダーを共有"
                 >
                   <span>🔑</span>
                   <span>共有</span>
                 </button>
-              </div>
-            )}
+              )}
+            </div>
           </div>
 
           {/* オーバーレイドロップダウン（overflow-x-autoの外に出して見切れ・クリップを防止） */}
@@ -661,8 +694,9 @@ export const TopHeader: React.FC<TopHeaderProps> = ({
           </div>
         )}
 
-        {/* 下段：カレンダー予定項目フィルタ（デフォルト：すべて | 💕二人予定 | 🐻夫予定 | 🐰妻予定 ＋ 項目追加・削除ボタン）＋ 全件/コンパクト（3件まで）切替 */}
-        <div className="flex items-center justify-between gap-1.5 overflow-x-auto no-scrollbar">
+        {/* 下段：カレンダー予定項目フィルタ（折りたたみ式で通常時はカレンダーを広く表示！） */}
+        {showFilterRow && (
+        <div className="flex items-center justify-between gap-1.5 overflow-x-auto no-scrollbar pt-0.5 animate-pop">
           <div className="flex items-center gap-1 shrink-0">
             <button
               type="button"
@@ -781,6 +815,7 @@ export const TopHeader: React.FC<TopHeaderProps> = ({
             </button>
           </div>
         </div>
+        )}
       </div>
     </header>
   );

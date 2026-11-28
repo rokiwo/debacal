@@ -20,6 +20,7 @@ import {
   RotateCcw,
   ChevronDown,
 } from 'lucide-react';
+import { useSheetSwipeDismiss } from '../utils/useSheetSwipeDismiss';
 import {
   CalendarCategoryId,
   CalendarDataStore,
@@ -884,6 +885,8 @@ export const SettingsAndSyncModal: React.FC<SettingsAndSyncModalProps> = ({
     }
   };
 
+  const swipe = useSheetSwipeDismiss(onClose);
+
   return (
     <div
       className="fixed inset-0 z-50 flex items-end sm:items-center justify-center pc-modal-backdrop p-0 sm:p-4"
@@ -891,8 +894,15 @@ export const SettingsAndSyncModal: React.FC<SettingsAndSyncModalProps> = ({
     >
       <div
         onClick={(e) => e.stopPropagation()}
+        style={swipe.sheetStyle}
         className="w-full max-w-xl max-h-[92dvh] pc-modal-sheet rounded-t-[28px] sm:rounded-[28px] flex flex-col overflow-hidden animate-sheet pb-[env(safe-area-inset-bottom)]"
       >
+        <div
+          onTouchStart={swipe.handleTouchStart}
+          onTouchMove={swipe.handleTouchMove}
+          onTouchEnd={swipe.handleTouchEnd}
+          className="touch-none select-none shrink-0"
+        >
         <div className="pc-sheet-handle sm:hidden" />
         {/* ヘッダー */}
         <div className="pc-modal-header px-5 py-3 flex items-center justify-between">
@@ -914,6 +924,7 @@ export const SettingsAndSyncModal: React.FC<SettingsAndSyncModalProps> = ({
           >
             <X className="w-5 h-5" />
           </button>
+        </div>
         </div>
 
         {/* タブバー */}

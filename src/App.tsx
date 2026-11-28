@@ -72,6 +72,7 @@ import { CategoryManagerModal } from './components/CategoryManagerModal';
 import { ExportPartnerMode, ShiftExportModal } from './components/ShiftExportModal';
 import { TaskManagerModal } from './components/TaskManagerModal';
 import { ShoppingListModal } from './components/ShoppingListModal';
+import { SearchModal } from './components/SearchModal';
 import { WelcomeImageModal } from './components/WelcomeImageModal';
 import { SharedKeywordModal } from './components/SharedKeywordModal';
 import { PartnerEventsModal } from './components/PartnerEventsModal';
@@ -168,6 +169,7 @@ export const App: React.FC = () => {
   const [shiftExportMode, setShiftExportMode] = useState<ExportPartnerMode>('partnerA');
   const [taskManagerOpen, setTaskManagerOpen] = useState<boolean>(false);
   const [shoppingListOpen, setShoppingListOpen] = useState<boolean>(false);
+  const [searchModalOpen, setSearchModalOpen] = useState<boolean>(false);
   const [welcomeModalOpen, setWelcomeModalOpen] = useState<boolean>(false);
   const [welcomePreviewConfig, setWelcomePreviewConfig] = useState<WelcomeImageConfig | null>(null);
   const [partnerEventsModalOpen, setPartnerEventsModalOpen] = useState<boolean>(false);
@@ -218,6 +220,7 @@ export const App: React.FC = () => {
   const shiftExportOpenRef = useRef(shiftExportOpen);
   const taskManagerOpenRef = useRef(taskManagerOpen);
   const shoppingListOpenRef = useRef(shoppingListOpen);
+  const searchModalOpenRef = useRef(searchModalOpen);
   const welcomeModalOpenRef = useRef(welcomeModalOpen);
   const sharedKeywordModalOpenRef = useRef(sharedKeywordModalOpen);
   const partnerEventsModalOpenRef = useRef(partnerEventsModalOpen);
@@ -236,6 +239,7 @@ export const App: React.FC = () => {
   useEffect(() => { shiftExportOpenRef.current = shiftExportOpen; }, [shiftExportOpen]);
   useEffect(() => { taskManagerOpenRef.current = taskManagerOpen; }, [taskManagerOpen]);
   useEffect(() => { shoppingListOpenRef.current = shoppingListOpen; }, [shoppingListOpen]);
+  useEffect(() => { searchModalOpenRef.current = searchModalOpen; }, [searchModalOpen]);
   useEffect(() => { welcomeModalOpenRef.current = welcomeModalOpen; }, [welcomeModalOpen]);
   useEffect(() => { sharedKeywordModalOpenRef.current = sharedKeywordModalOpen; }, [sharedKeywordModalOpen]);
   useEffect(() => { partnerEventsModalOpenRef.current = partnerEventsModalOpen; }, [partnerEventsModalOpen]);
@@ -349,6 +353,11 @@ export const App: React.FC = () => {
     pushNavLayer('shoppingList');
   }, [pushNavLayer]);
 
+  const openSearchModal = useCallback(() => {
+    setSearchModalOpen(true);
+    pushNavLayer('search');
+  }, [pushNavLayer]);
+
   const openWelcomeModal = useCallback(() => {
     setWelcomePreviewConfig(null);
     setWelcomeModalOpen(true);
@@ -426,6 +435,10 @@ export const App: React.FC = () => {
       }
       if (shoppingListOpenRef.current) {
         setShoppingListOpen(false);
+        return;
+      }
+      if (searchModalOpenRef.current) {
+        setSearchModalOpen(false);
         return;
       }
       if (settingsOpenRef.current) {
@@ -2294,6 +2307,7 @@ export const App: React.FC = () => {
             onOpenPartnerEvents={openPartnerEventsModal}
             uiTheme={uiTheme}
             onChangeUiTheme={handleChangeUiTheme}
+            onOpenSearch={openSearchModal}
           />
 
           {/* 🌟 翌日以降にアプリを開いたときに実残業・休出時間をワンタップ確定させるお疲れさまカード */}
@@ -2715,6 +2729,37 @@ export const App: React.FC = () => {
             replaceNavLayer('taskManager');
           }}
           isSyncing={isSyncing}
+        />
+      )}
+
+      {/* 🔍 予定・タスク・買い物の横断キーワード検索モーダル */}
+      {searchModalOpen && (
+        <SearchModal
+          store={store}
+          activePartner={activePartner}
+          onClose={() => closeNavLayer(() => setSearchModalOpen(false))}
+          onSelectEventDate={(dateStr) => {
+            const [ny, nm] = dateStr.split('-').map(Number);
+            if (ny && nm) {
+              setYear(ny);
+              setMonth(nm);
+            }
+            setSelectedDate(dateStr);
+            setSearchModalOpen(false);
+            setDayDetailOpen(true);
+            setOpenEventFormDirectly(false);
+            replaceNavLayer('dayDetail');
+          }}
+          onOpenTasks={() => {
+            setSearchModalOpen(false);
+            setTaskManagerOpen(true);
+            replaceNavLayer('taskManager');
+          }}
+          onOpenShopping={() => {
+            setSearchModalOpen(false);
+            setShoppingListOpen(true);
+            replaceNavLayer('shoppingList');
+          }}
         />
       )}
 

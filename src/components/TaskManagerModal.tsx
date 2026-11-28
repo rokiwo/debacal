@@ -17,6 +17,7 @@ import {
   RefreshCw,
   ShoppingCart,
 } from 'lucide-react';
+import { useSheetSwipeDismiss } from '../utils/useSheetSwipeDismiss';
 import {
   CalendarCategoryItem,
   CoupleMetadata,
@@ -641,6 +642,8 @@ export const TaskManagerModal: React.FC<TaskManagerModalProps> = ({
     );
   };
 
+  const swipe = useSheetSwipeDismiss(onClose);
+
   return (
     <div
       className="fixed inset-0 z-50 flex items-end sm:items-center justify-center pc-modal-backdrop p-0 sm:p-4"
@@ -648,8 +651,15 @@ export const TaskManagerModal: React.FC<TaskManagerModalProps> = ({
     >
       <div
         onClick={(e) => e.stopPropagation()}
+        style={swipe.sheetStyle}
         className="w-full max-w-2xl max-h-[92dvh] pc-modal-sheet rounded-t-[28px] sm:rounded-[28px] flex flex-col overflow-hidden animate-sheet pb-[env(safe-area-inset-bottom)]"
       >
+        <div
+          onTouchStart={swipe.handleTouchStart}
+          onTouchMove={swipe.handleTouchMove}
+          onTouchEnd={swipe.handleTouchEnd}
+          className="touch-none select-none shrink-0"
+        >
         <div className="pc-sheet-handle sm:hidden" />
         {/* ヘッダー */}
         <div className="pc-modal-header px-3.5 py-2.5 flex items-center justify-between gap-1.5">
@@ -700,6 +710,7 @@ export const TaskManagerModal: React.FC<TaskManagerModalProps> = ({
               <ChevronDown className="w-5 h-5 stroke-[2.75]" />
             </button>
           </div>
+        </div>
         </div>
 
         {/* タブ切り替えバー（カレンダー / タスク一覧 の2タブで見やすくスッキリ） */}
