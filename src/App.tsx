@@ -974,24 +974,59 @@ export const App: React.FC = () => {
     beginSync();
 
     try {
-      void saveLocalBackupSnapshot(latestStoreRef.current, 'Google同期前自動', {
+      const snapshotAtStart = latestStoreRef.current;
+      void saveLocalBackupSnapshot(snapshotAtStart, 'Google同期前自動', {
         minIntervalMs: 10 * 60 * 1000,
       });
       const gcalRes = await syncWithGoogleCalendar(
-        latestStoreRef.current,
+        snapshotAtStart,
         currentGcalCfg,
         activePartner
       );
-      const safeAfterGcal = mergeCalendarStores(latestStoreRef.current, gcalRes.nextStore);
-      setStore(safeAfterGcal);
-      if (safeAfterGcal.metadata?.googleCalendarSyncConfig) {
+      const latestNow = latestStoreRef.current;
+      const safeAfterGcal = mergeCalendarStores(latestNow, gcalRes.nextStore);
+      // 通信中（in-flight）にユーザーがローカルで完了・編集・削除したタスク／予定は絶対に古いGoogle応答で上書きしない
+      const reconciledEvents = { ...safeAfterGcal.events };
+      let hasInFlightLocalEdit = false;
+      for (const [evId, curEv] of Object.entries(latestNow.events || {})) {
+        const beforeEv = snapshotAtStart.events?.[evId];
+        const changedDuringSync =
+          !beforeEv ||
+          curEv.updatedAt !== beforeEv.updatedAt ||
+          Boolean(curEv.isCompleted) !== Boolean(beforeEv.isCompleted) ||
+          Boolean(curEv.deletedAt) !== Boolean(beforeEv.deletedAt);
+        if (changedDuringSync) {
+          hasInFlightLocalEdit = true;
+          const syncedEv = reconciledEvents[evId];
+          reconciledEvents[evId] = {
+            ...curEv,
+            googleTaskId: curEv.googleTaskId || syncedEv?.googleTaskId,
+            googleTaskListId: curEv.googleTaskListId || syncedEv?.googleTaskListId,
+            googleEventId: curEv.googleEventId || syncedEv?.googleEventId,
+            googleEventIds: {
+              ...(syncedEv?.googleEventIds || {}),
+              ...(curEv.googleEventIds || {}),
+            },
+            ...(curEv.isTask ? { googleTaskSynced: false } : { googleCalSynced: false }),
+          };
+        }
+      }
+      if (hasInFlightLocalEdit) {
+        gcalSyncPendingRef.current = true;
+      }
+      const finalAfterGcal: CalendarDataStore = {
+        ...safeAfterGcal,
+        events: reconciledEvents,
+      };
+      setStore(finalAfterGcal);
+      if (finalAfterGcal.metadata?.googleCalendarSyncConfig) {
         const mergedGcalCfg = loadGoogleCalendarSyncConfig(
-          safeAfterGcal.metadata.googleCalendarSyncConfig
+          finalAfterGcal.metadata.googleCalendarSyncConfig
         );
         setGcalSyncConfig(mergedGcalCfg);
         saveGoogleCalendarSyncConfig(mergedGcalCfg);
       }
-      await saveLocalStore(safeAfterGcal, sessionPassword || undefined);
+      await saveLocalStore(finalAfterGcal, sessionPassword || undefined);
 
       if (
         (gcalRes.importedCount > 0 || gcalRes.updatedCount > 0 || gcalRes.pushedCount > 0) &&

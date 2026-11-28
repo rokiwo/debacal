@@ -2696,7 +2696,14 @@ export async function syncWithGoogleCalendar(
             !wasPushedNow &&
             (lastSyncedMs === 0 || locTimeMs <= lastSyncedMs);
 
-          if (hasTaskDiff && (remTimeMs > locTimeMs + 2000 || hasNoUnpushedLocalEdit)) {
+          // 今まさにプッシュした直後のタスクや未同期ローカル変更があるタスクは、
+          // Google側の古い/ラグのある状態で絶対に上書き戻ししない（完了直後の復活バグ防止）
+          if (
+            hasTaskDiff &&
+            !wasPushedNow &&
+            matchedLocal.googleTaskSynced !== false &&
+            (remTimeMs > locTimeMs + 2000 || hasNoUnpushedLocalEdit)
+          ) {
             nextEvents[matchedLocal.id] = {
               ...matchedLocal,
               title: cleanTaskTitle,
