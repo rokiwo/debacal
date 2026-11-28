@@ -575,15 +575,16 @@ export const DayDetailModal: React.FC<DayDetailModalProps> = ({
 
   return (
     <div
-      className="fixed inset-0 z-50 flex items-end sm:items-center justify-center bg-black/45 backdrop-blur-xs p-0 sm:p-4"
+      className="fixed inset-0 z-50 flex items-end sm:items-center justify-center pc-modal-backdrop p-0 sm:p-4"
       onClick={onClose}
     >
       <div
         onClick={(e) => e.stopPropagation()}
-        className="w-full max-w-xl max-h-[92vh] bg-[#FFFBF7] rounded-t-3xl sm:rounded-3xl shadow-2xl border-2 border-[#FFE5EC] flex flex-col overflow-hidden animate-pop"
+        className="w-full max-w-xl max-h-[92dvh] pc-modal-sheet rounded-t-[28px] sm:rounded-[28px] flex flex-col overflow-hidden animate-sheet pb-[env(safe-area-inset-bottom)]"
       >
+        <div className="pc-sheet-handle sm:hidden" />
         {/* 1. モーダルヘッダー：日付切替＆ふたり休日バッジ */}
-        <div className="bg-white px-4 py-3 border-b border-[#FFE5EC] flex items-center justify-between">
+        <div className="pc-modal-header px-4 py-2.5 flex items-center justify-between">
           <div className="flex items-center gap-1.5">
             <button
               type="button"

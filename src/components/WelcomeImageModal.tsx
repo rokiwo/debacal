@@ -241,11 +241,11 @@ export const WelcomeImageModal: React.FC<WelcomeImageModalProps> = ({
 
   return (
     <div
-      className="fixed inset-0 z-[70] bg-stone-900/70 backdrop-blur-md flex items-center justify-center p-3 sm:p-4 overflow-y-auto animate-fade-in"
+      className="fixed inset-0 z-[70] pc-modal-backdrop flex items-center justify-center p-3 sm:p-4 overflow-y-auto"
     >
       <div
         onClick={(e) => e.stopPropagation()}
-        className="w-full max-w-md bg-white rounded-3xl shadow-2xl border-2 border-pink-200/90 overflow-hidden flex flex-col max-h-[92vh] animate-pop"
+        className="w-full max-w-md pc-modal-sheet rounded-[28px] overflow-hidden flex flex-col max-h-[90dvh] animate-pop"
       >
         {/* ヘッダー */}
         <div className="bg-gradient-to-r from-[#FFE5EC] via-[#FFF0F5] to-[#F3EAFF] px-4 py-3 border-b border-pink-200/80 flex items-center justify-between">
@@ -555,7 +555,7 @@ export const WelcomeImageModal: React.FC<WelcomeImageModalProps> = ({
           <button
             type="button"
             onClick={handleClose}
-            className="flex-1 py-2.5 px-4 rounded-2xl bg-gradient-to-r from-[#FF8FAB] to-[#B388EB] hover:from-[#FF758F] hover:to-[#9E6EE6] text-white font-black text-xs sm:text-sm shadow-md active:scale-95 transition-all flex items-center justify-center gap-1.5"
+            className="flex-1 py-2.5 px-4 rounded-2xl pc-accent-grad hover:opacity-95 text-white font-black text-xs sm:text-sm shadow-md active:scale-95 transition-all flex items-center justify-center gap-1.5"
           >
             <Heart className="w-4 h-4 fill-white" />
             <span>カレンダーを開く</span>

@@ -140,7 +140,10 @@ export const StampDrawer: React.FC<StampDrawerProps> = ({
 
   if (!isOpen) {
     return (
-      <nav className="fixed bottom-2 inset-x-2.5 z-30 pb-[env(safe-area-inset-bottom)] pointer-events-none">
+      <nav
+        className="fixed inset-x-2.5 z-30 pointer-events-none"
+        style={{ bottom: 'max(0.5rem, env(safe-area-inset-bottom))' }}
+      >
         <div className="max-w-md mx-auto px-2 py-1.5 rounded-[24px] pc-dock-pill grid grid-cols-4 gap-1.5 pointer-events-auto">
           <button
             type="button"

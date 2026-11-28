@@ -886,15 +886,16 @@ export const SettingsAndSyncModal: React.FC<SettingsAndSyncModalProps> = ({
 
   return (
     <div
-      className="fixed inset-0 z-50 flex items-center justify-center bg-black/45 backdrop-blur-xs p-3 sm:p-4"
+      className="fixed inset-0 z-50 flex items-end sm:items-center justify-center pc-modal-backdrop p-0 sm:p-4"
       onClick={onClose}
     >
       <div
         onClick={(e) => e.stopPropagation()}
-        className="w-full max-w-xl max-h-[90vh] bg-[#FFFBF7] rounded-3xl shadow-2xl border-2 border-[#FFE5EC] flex flex-col overflow-hidden animate-pop"
+        className="w-full max-w-xl max-h-[92dvh] pc-modal-sheet rounded-t-[28px] sm:rounded-[28px] flex flex-col overflow-hidden animate-sheet pb-[env(safe-area-inset-bottom)]"
       >
+        <div className="pc-sheet-handle sm:hidden" />
         {/* ヘッダー */}
-        <div className="bg-white px-5 py-3.5 border-b border-[#FFE5EC] flex items-center justify-between">
+        <div className="pc-modal-header px-5 py-3 flex items-center justify-between">
           <div className="flex items-center gap-2">
             <span className="text-xl">⚙️</span>
             <div>

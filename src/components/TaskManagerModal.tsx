@@ -643,22 +643,23 @@ export const TaskManagerModal: React.FC<TaskManagerModalProps> = ({
 
   return (
     <div
-      className="fixed inset-0 z-50 flex items-end sm:items-center justify-center bg-black/50 backdrop-blur-xs p-0 sm:p-4"
+      className="fixed inset-0 z-50 flex items-end sm:items-center justify-center pc-modal-backdrop p-0 sm:p-4"
       onClick={onClose}
     >
       <div
         onClick={(e) => e.stopPropagation()}
-        className="w-full max-w-2xl max-h-[94vh] bg-[#FFFBF7] rounded-t-3xl sm:rounded-3xl shadow-2xl border-2 border-[#FFE5EC] flex flex-col overflow-hidden animate-pop"
+        className="w-full max-w-2xl max-h-[92dvh] pc-modal-sheet rounded-t-[28px] sm:rounded-[28px] flex flex-col overflow-hidden animate-sheet pb-[env(safe-area-inset-bottom)]"
       >
+        <div className="pc-sheet-handle sm:hidden" />
         {/* ヘッダー */}
-        <div className="bg-white px-3 py-2.5 border-b border-[#FFE5EC] flex items-center justify-between gap-1.5">
+        <div className="pc-modal-header px-3.5 py-2.5 flex items-center justify-between gap-1.5">
           <div className="flex items-center gap-1.5 min-w-0">
-            <div className="w-6 h-6 rounded-full bg-gradient-to-tr from-[#FF8FAB] to-[#B388EB] flex items-center justify-center text-white shadow-xs shrink-0">
+            <div className="w-7 h-7 rounded-full pc-accent-grad flex items-center justify-center text-white shadow-xs shrink-0">
               <CheckSquare className="w-3.5 h-3.5" />
             </div>
             <h2 className="text-xs sm:text-base font-black text-stone-800 flex items-center gap-1 min-w-0">
               <span className="truncate">{myPartner.avatar}{myPartner.name}のタスク</span>
-              <span className="text-[10px] px-1.5 py-0.5 rounded-full bg-rose-100 text-rose-700 font-extrabold whitespace-nowrap shrink-0">
+              <span className="text-[10px] px-1.5 py-0.5 rounded-full pc-accent-soft font-extrabold whitespace-nowrap shrink-0">
                 残 {allTasks.filter((t) => !t.isCompleted).length}件
               </span>
             </h2>
@@ -685,7 +686,7 @@ export const TaskManagerModal: React.FC<TaskManagerModalProps> = ({
                   if (inputEl) inputEl.focus();
                 }, 0);
               }}
-              className="px-2.5 py-1.5 rounded-xl bg-gradient-to-r from-[#FF6B8B] to-[#9B5DE5] text-white text-xs font-black flex items-center gap-0.5 whitespace-nowrap shadow-sm hover:opacity-95 active:scale-95 transition-all"
+              className="px-2.5 py-1.5 rounded-xl pc-accent-grad text-white text-xs font-black flex items-center gap-0.5 whitespace-nowrap shadow-sm hover:opacity-95 active:scale-95 transition-all"
             >
               <Plus className="w-3.5 h-3.5 stroke-[2.75] shrink-0" />
               <span>タスク追加</span>
@@ -702,14 +703,20 @@ export const TaskManagerModal: React.FC<TaskManagerModalProps> = ({
         </div>
 
         {/* タブ切り替えバー（カレンダー / タスク一覧 の2タブで見やすくスッキリ） */}
-        <div className="bg-[#FFF0F5]/80 px-2.5 py-1.5 border-b border-[#FFE5EC] flex items-center justify-between gap-1.5">
+        <div
+          className="px-2.5 py-1.5 flex items-center justify-between gap-1.5"
+          style={{
+            backgroundColor: 'var(--pc-bg-subtle)',
+            borderBottom: '1px solid var(--pc-border)',
+          }}
+        >
           <div className="flex items-center gap-1 bg-white p-0.5 rounded-xl border border-stone-200 shadow-2xs min-w-0">
             <button
               type="button"
               onClick={() => setActiveTab('calendar')}
               className={`px-2.5 py-1 rounded-lg text-[11px] sm:text-xs font-black flex items-center gap-1 whitespace-nowrap transition-all ${
                 activeTab === 'calendar'
-                  ? 'bg-gradient-to-r from-[#FF8FAB] to-[#B388EB] text-white shadow-xs'
+                  ? 'pc-accent-grad text-white shadow-xs'
                   : 'text-stone-600 hover:bg-stone-50'
               }`}
             >
@@ -721,7 +728,7 @@ export const TaskManagerModal: React.FC<TaskManagerModalProps> = ({
               onClick={() => setActiveTab('list')}
               className={`px-2.5 py-1 rounded-lg text-[11px] sm:text-xs font-black flex items-center gap-1 whitespace-nowrap transition-all ${
                 activeTab === 'list'
-                  ? 'bg-gradient-to-r from-[#FF8FAB] to-[#B388EB] text-white shadow-xs'
+                  ? 'pc-accent-grad text-white shadow-xs'
                   : 'text-stone-600 hover:bg-stone-50'
               }`}
             >

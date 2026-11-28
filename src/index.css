@@ -85,6 +85,11 @@
 }
 
 @layer base {
+  html,
+  body {
+    overscroll-behavior-y: none;
+    -webkit-overflow-scrolling: touch;
+  }
   body {
     font-family: 'Zen Maru Gothic', 'M PLUS Rounded 1c', -apple-system, BlinkMacSystemFont,
       'Hiragino Maru Gothic ProN', 'Yu Gothic', sans-serif;
@@ -157,6 +162,30 @@
 .pc-accent-soft {
   background-color: var(--pc-accent-soft);
   color: var(--pc-accent-text);
+}
+.pc-modal-backdrop {
+  background-color: rgba(15, 19, 28, 0.48);
+  backdrop-filter: blur(6px);
+  -webkit-backdrop-filter: blur(6px);
+}
+.pc-modal-sheet {
+  background-color: var(--pc-bg);
+  border: 1.5px solid var(--pc-border);
+  box-shadow: 0 -8px 36px -8px rgba(15, 19, 28, 0.28), 0 20px 45px -12px rgba(15, 19, 28, 0.22);
+}
+.pc-modal-header {
+  background-color: var(--pc-surface-glass);
+  border-bottom: 1px solid var(--pc-border);
+  backdrop-filter: blur(16px);
+  -webkit-backdrop-filter: blur(16px);
+}
+.pc-sheet-handle {
+  width: 2.5rem;
+  height: 0.25rem;
+  border-radius: 9999px;
+  background-color: rgba(120, 113, 108, 0.32);
+  margin: 0.4rem auto 0;
+  flex-shrink: 0;
 }
 
 /* 🎬 なめらかなマイクロアニメーション */

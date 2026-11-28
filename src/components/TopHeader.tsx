@@ -169,7 +169,7 @@ export const TopHeader: React.FC<TopHeaderProps> = ({
   const sortedCategories = [...categories].sort((a, b) => a.order - b.order);
 
   return (
-    <header className="sticky top-0 z-30 pc-header-glass shadow-xs">
+    <header className="sticky top-0 z-30 pc-header-glass shadow-xs pt-[env(safe-area-inset-top)]">
       <div className="max-w-5xl mx-auto px-2 sm:px-4 pt-1.5 pb-1.5 space-y-1.5">
         {/* 1段目：年月ナビゲーション ＆ [写真] [人(パートナー切替)] [更新] [設定]（全て綺麗に上段に収まる配置） */}
         <div className="flex items-center justify-between gap-1 sm:gap-2">
