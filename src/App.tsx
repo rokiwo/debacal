@@ -9,7 +9,9 @@ import {
   ShiftEntry,
   StampPreset,
   WelcomeImageConfig,
+  PushNotificationConfig,
 } from './types/calendar';
+import { notifyPartnerViaPush } from './utils/pushNotification';
 import {
   loadGoogleCalendarSyncConfig,
   saveGoogleCalendarSyncConfig,
@@ -1631,8 +1633,30 @@ export const App: React.FC = () => {
       showToast(
         `${stampedEv.isTask ? '✅' : '📅'} ${m}/${d} に「${stampedEv.title}」を登録しました💕`
       );
+
+      // 🔔 相手端末へプッシュ通知（リレー設定済 ＆ 相手が該当種別をONにしている場合のみ）
+      if (!getEffectivePrivateFor(stampedEv)) {
+        const sender = curStore.metadata.partners[activePartner];
+        if (stampedEv.isShoppingItem && !stampedEv.isCompleted) {
+          void notifyPartnerViaPush({
+            config: curStore.metadata.pushNotificationConfig,
+            senderPartner: activePartner,
+            kind: 'shopping',
+            title: `🛒 ${sender.avatar} ${sender.name}が買い物に追加`,
+            body: `${stampedEv.title}（${stampedEv.memo?.trim() || '1個'}）`,
+          });
+        } else if (!stampedEv.isTask) {
+          void notifyPartnerViaPush({
+            config: curStore.metadata.pushNotificationConfig,
+            senderPartner: activePartner,
+            kind: 'event',
+            title: `📅 ${sender.avatar} ${sender.name}が予定を登録`,
+            body: `${m}/${d} ${stampedEv.title}`,
+          });
+        }
+      }
     },
-    [commitStore, showToast]
+    [activePartner, commitStore, showToast]
   );
 
   // 予定・タスクの一括更新（アトミック保存）
@@ -1648,8 +1672,26 @@ export const App: React.FC = () => {
       }
       void commitStore({ ...curStore, events: nextEvents }, true, true);
       showToast(`✅ ${evs.length}件のタスクを更新しました💕`);
+
+      const addedShop = evs.filter(
+        (ev) => ev.isShoppingItem && !ev.isCompleted && !getEffectivePrivateFor(ev)
+      );
+      if (addedShop.length > 0) {
+        const sender = curStore.metadata.partners[activePartner];
+        const preview = addedShop
+          .slice(0, 3)
+          .map((e) => `${e.title}(${e.memo?.trim() || '1個'})`)
+          .join('、');
+        void notifyPartnerViaPush({
+          config: curStore.metadata.pushNotificationConfig,
+          senderPartner: activePartner,
+          kind: 'shopping',
+          title: `🛒 ${sender.avatar} ${sender.name}が買い物に${addedShop.length}件追加`,
+          body: addedShop.length > 3 ? `${preview} 他` : preview,
+        });
+      }
     },
-    [commitStore, showToast]
+    [activePartner, commitStore, showToast]
   );
 
   // タスクの完了／未完了を1タップ切替（Googleタスクへも確実に双方同期）
@@ -2548,6 +2590,18 @@ export const App: React.FC = () => {
           onUpdateSyncConfig={(nextCfg) => {
             setSyncConfig(nextCfg);
             saveSyncConfig(nextCfg);
+          }}
+          onUpdatePushNotificationConfig={(nextPushCfg: PushNotificationConfig) => {
+            const curStore = latestStoreRef.current;
+            const nextStore: CalendarDataStore = {
+              ...curStore,
+              metadata: {
+                ...curStore.metadata,
+                pushNotificationConfig: nextPushCfg,
+                updatedAt: new Date().toISOString(),
+              },
+            };
+            void commitStore(nextStore, true, false);
           }}
           onUpdateGcalSyncConfig={(nextGcalCfg) => {
             setGcalSyncConfig(nextGcalCfg);

@@ -16,7 +16,6 @@ import {
   Palette,
   Check,
   Search,
-  SlidersHorizontal,
 } from 'lucide-react';
 import { APP_THEMES, AppThemeId } from '../utils/theme';
 import {
@@ -163,7 +162,6 @@ export const TopHeader: React.FC<TopHeaderProps> = ({
   const [showOvertimePopup, setShowOvertimePopup] = useState(false);
   const [showMonthPicker, setShowMonthPicker] = useState(false);
   const [showThemePicker, setShowThemePicker] = useState(false);
-  const [showFilterRow, setShowFilterRow] = useState(false);
 
   const partnerA = metadata.partners.partnerA;
   const partnerB = metadata.partners.partnerB;
@@ -448,39 +446,20 @@ export const TopHeader: React.FC<TopHeaderProps> = ({
               )}
             </div>
 
-            {/* 右側：🔍 検索 ＆ 🎛️ 絞り込み/表示トグル ＆ 🔑 未共有 */}
+            {/* 右側：🔍 検索 ＆ 🔑 未共有 */}
             <div className="flex items-center gap-1 shrink-0">
               {onOpenSearch && (
                 <button
                   type="button"
                   onClick={onOpenSearch}
-                  className="flex items-center gap-1 p-1.5 sm:px-2 sm:py-1 rounded-xl bg-white hover:bg-stone-50 text-stone-700 border border-stone-200 text-xs font-black shadow-2xs active:scale-95 transition-all shrink-0"
+                  className="flex items-center gap-1 px-2 py-1 rounded-xl bg-white hover:bg-stone-50 text-stone-700 border border-stone-200 text-[11px] sm:text-xs font-black shadow-2xs active:scale-95 transition-all shrink-0"
                   title="予定・タスク・買い物をキーワード検索"
                   aria-label="検索"
                 >
                   <Search className="w-3.5 h-3.5" style={{ color: 'var(--pc-accent)' }} />
-                  <span className="hidden sm:inline">検索</span>
+                  <span className="hidden min-[380px]:inline">検索</span>
                 </button>
               )}
-
-              <button
-                type="button"
-                onClick={() => setShowFilterRow(!showFilterRow)}
-                className={`flex items-center gap-1 p-1.5 sm:px-2 sm:py-1 rounded-xl text-xs font-black shadow-2xs active:scale-95 transition-all border shrink-0 ${
-                  showFilterRow || filterCategory !== 'all' || isExpandedView || showShiftTimeInCell
-                    ? 'pc-accent-soft border-transparent'
-                    : 'bg-white hover:bg-stone-50 text-stone-600 border-stone-200'
-                }`}
-                title="予定の絞り込み・表示切替を開く"
-                aria-label="絞り込み・表示"
-              >
-                <SlidersHorizontal className="w-3.5 h-3.5" />
-                {filterCategory !== 'all' ? (
-                  <span className="text-[10px] sm:text-xs">絞込中</span>
-                ) : (
-                  <span className="hidden sm:inline text-xs">表示</span>
-                )}
-              </button>
 
               {!isShared && onOpenSharedKeywordModal && (
                 <button
@@ -699,9 +678,8 @@ export const TopHeader: React.FC<TopHeaderProps> = ({
           </div>
         )}
 
-        {/* 下段：カレンダー予定項目フィルタ（折りたたみ式で通常時はカレンダーを広く表示！） */}
-        {showFilterRow && (
-        <div className="flex items-center justify-between gap-1.5 overflow-x-auto no-scrollbar pt-0.5 animate-pop">
+        {/* 下段：カレンダー予定項目フィルタ（常時表示） */}
+        <div className="flex items-center justify-between gap-1.5 overflow-x-auto no-scrollbar">
           <div className="flex items-center gap-1 shrink-0">
             <button
               type="button"
@@ -820,7 +798,6 @@ export const TopHeader: React.FC<TopHeaderProps> = ({
             </button>
           </div>
         </div>
-        )}
       </div>
     </header>
   );

@@ -53,6 +53,8 @@ import {
 } from '../utils/storage';
 import { getLocalTodayStr } from '../utils/presets';
 import { getDefaultCloudCredentials } from '../utils/defaultCloud';
+import { PushNotificationSettingsCard } from './PushNotificationSettingsCard';
+import { PushNotificationConfig } from '../types/calendar';
 
 interface SettingsAndSyncModalProps {
   store: CalendarDataStore;
@@ -79,6 +81,7 @@ interface SettingsAndSyncModalProps {
   ) => void;
   onUpdateWelcomeImageConfig?: (config: WelcomeImageConfig) => void;
   onPreviewWelcomeImage?: (config: WelcomeImageConfig) => void;
+  onUpdatePushNotificationConfig?: (config: PushNotificationConfig) => void;
   isShared?: boolean;
   onOpenSharedKeywordModal?: () => void;
   onUnshareCalendar?: () => void;
@@ -108,6 +111,7 @@ export const SettingsAndSyncModal: React.FC<SettingsAndSyncModalProps> = ({
   onUpdatePartnerProfiles,
   onUpdateWelcomeImageConfig,
   onPreviewWelcomeImage,
+  onUpdatePushNotificationConfig,
   isShared = false,
   onOpenSharedKeywordModal,
   onUnshareCalendar,
@@ -1013,6 +1017,15 @@ export const SettingsAndSyncModal: React.FC<SettingsAndSyncModalProps> = ({
             const inviteUrl = 'https://rokiwo.github.io/futari-calendar/';
             return (
             <div className="space-y-4">
+              {/* 🔔 アプリ単体プッシュ通知設定（種類別ON/OFF・Android/iPhone PWA対応） */}
+              {onUpdatePushNotificationConfig && (
+                <PushNotificationSettingsCard
+                  activePartner={activePartner}
+                  metadata={store.metadata}
+                  onUpdatePushConfig={onUpdatePushNotificationConfig}
+                />
+              )}
+
               {/* 🔑 合言葉によるカレンダー共有ステータス */}
               <div className="bg-white rounded-3xl p-4 border-2 border-[#BCEBF5] space-y-3 shadow-xs">
                 <div className="flex items-center justify-between gap-2">

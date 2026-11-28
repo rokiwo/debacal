@@ -438,6 +438,32 @@ export function mergeCalendarStores(
     };
   }
 
+  // 🔔 プッシュ通知設定のパートナー別マージ（互いの端末設定を上書きしない）
+  const locPush = localMeta?.pushNotificationConfig;
+  const remPush = remoteMeta?.pushNotificationConfig;
+  let mergedPush = locPush || remPush;
+  if (locPush && remPush) {
+    const isRemPushNewer = toTimeMs(remPush.updatedAt) > toTimeMs(locPush.updatedAt);
+    const mergedPartnerA =
+      toTimeMs(remPush.partnerA?.updatedAt) > toTimeMs(locPush.partnerA?.updatedAt)
+        ? remPush.partnerA
+        : locPush.partnerA;
+    const mergedPartnerB =
+      toTimeMs(remPush.partnerB?.updatedAt) > toTimeMs(locPush.partnerB?.updatedAt)
+        ? remPush.partnerB
+        : locPush.partnerB;
+    mergedPush = {
+      relayUrl: (isRemPushNewer ? remPush.relayUrl : locPush.relayUrl) || locPush.relayUrl || remPush.relayUrl,
+      vapidPublicKey:
+        (isRemPushNewer ? remPush.vapidPublicKey : locPush.vapidPublicKey) ||
+        locPush.vapidPublicKey ||
+        remPush.vapidPublicKey,
+      partnerA: mergedPartnerA,
+      partnerB: mergedPartnerB,
+      updatedAt: isRemPushNewer ? remPush.updatedAt : locPush.updatedAt,
+    };
+  }
+
   const nowIso = new Date().toISOString();
   const maxUpdatedAt =
     toTimeMs(remote.updatedAt) > toTimeMs(local.updatedAt)
@@ -453,6 +479,7 @@ export function mergeCalendarStores(
       },
       welcomeImageConfig: mergedWelcome,
       googleCalendarSyncConfig: mergedGcal,
+      pushNotificationConfig: mergedPush,
       lastSyncedAt: nowIso,
       updatedAt:
         toTimeMs(remoteMeta?.updatedAt) > toTimeMs(localMeta?.updatedAt)

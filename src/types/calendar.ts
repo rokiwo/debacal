@@ -181,6 +181,35 @@ export interface GoogleCalendarSyncConfig {
   updatedAt?: string;           // 設定自体の更新日時（クラウド共有用）
 }
 
+// 🔔 アプリ単体プッシュ通知（Web Push）設定（パートナーごとに通知種類ON/OFF可能）
+export interface StoredPushSubscription {
+  endpoint: string;
+  keys: {
+    p256dh: string;
+    auth: string;
+  };
+  updatedAt: string;
+}
+
+export interface PartnerPushPrefs {
+  enabled: boolean;               // このパートナー端末で通知を受け取るか
+  onShoppingAdded: boolean;       // 🛒 相手が買い物リストに追加したとき
+  onEventAddedOrUpdated: boolean; // 📅 相手が予定を追加・変更したとき
+  onShiftUpdated: boolean;        // 🗓️ 相手がシフトを更新したとき
+  morningSummary: boolean;        // 🌅 毎朝まとめ通知（リレー定期実行時）
+  morningSummaryTime?: string;    // 例: "07:30"
+  subscription?: StoredPushSubscription | null;
+  updatedAt?: string;
+}
+
+export interface PushNotificationConfig {
+  relayUrl?: string;       // 無料プッシュ中継URL（例: Cloudflare Workers URL）
+  vapidPublicKey?: string; // Web Push VAPID公開鍵（Base64URL）
+  partnerA: PartnerPushPrefs;
+  partnerB: PartnerPushPrefs;
+  updatedAt?: string;
+}
+
 export interface CoupleMetadata {
   partners: {
     partnerA: PartnerProfile;
@@ -190,6 +219,7 @@ export interface CoupleMetadata {
   updatedAt?: string;
   welcomeImageConfig?: WelcomeImageConfig;
   googleCalendarSyncConfig?: GoogleCalendarSyncConfig;
+  pushNotificationConfig?: PushNotificationConfig;
 }
 
 // カレンダー全体の保存データストア構造（Conflict-Free Merge対応）
