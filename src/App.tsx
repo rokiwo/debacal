@@ -903,12 +903,14 @@ export const App: React.FC = () => {
   const gcalSyncTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
   const gcalSyncInFlightRef = useRef<boolean>(false);
   const gcalSyncPendingRef = useRef<boolean>(false);
+  const shiftPushTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
   const lastFocusGoogleSyncAtRef = useRef<number>(Date.now());
 
   useEffect(() => {
     return () => {
       if (cloudSyncTimerRef.current) clearTimeout(cloudSyncTimerRef.current);
       if (gcalSyncTimerRef.current) clearTimeout(gcalSyncTimerRef.current);
+      if (shiftPushTimerRef.current) clearTimeout(shiftPushTimerRef.current);
     };
   }, []);
 
@@ -1339,6 +1341,24 @@ export const App: React.FC = () => {
         },
       };
       void commitStore(nextStore, true, true);
+
+      // 🔔 シフト更新通知（連続スタンプ連打で何十通も飛ばないよう3秒デバウンスして1通にまとめる）
+      if (shiftPushTimerRef.current) {
+        clearTimeout(shiftPushTimerRef.current);
+      }
+      const [, sm, sd] = targetDate.split('-').map(Number);
+      const stampLabel = stamp ? stamp.label : 'シフト解除';
+      shiftPushTimerRef.current = setTimeout(() => {
+        const latest = latestStoreRef.current;
+        const sender = latest.metadata.partners[activePartner];
+        void notifyPartnerViaPush({
+          config: latest.metadata.pushNotificationConfig,
+          senderPartner: activePartner,
+          kind: 'shift',
+          title: `🗓️ ${sender.avatar} ${sender.name}がシフトを更新`,
+          body: `${sm}/${sd} ${stampLabel} など`,
+        });
+      }, 3000);
     },
     [activePartner, commitStore, setSelectedDate, showToast]
   );

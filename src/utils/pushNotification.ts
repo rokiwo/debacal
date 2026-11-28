@@ -7,6 +7,13 @@ import {
 
 export type PushNotificationKind = 'shopping' | 'event' | 'shift' | 'test';
 
+export function getAppDisplayName(): string {
+  if (typeof document !== 'undefined' && document.title?.includes('デバカレ')) {
+    return 'デバカレ';
+  }
+  return 'ペアカレ';
+}
+
 export function createDefaultPartnerPushPrefs(): PartnerPushPrefs {
   return {
     enabled: false,
@@ -58,7 +65,7 @@ export function getPushSupportStatus(): PushSupportInfo {
       isStandalone,
       permission: 'unsupported',
       reason: isIos && !isStandalone
-        ? 'iPhoneではSafariの「共有 → ホーム画面に追加」からデバカレを開くとプッシュ通知が使えます。'
+        ? `iPhoneではSafariの「共有 → ホーム画面に追加」から${getAppDisplayName()}を開くとプッシュ通知が使えます。`
         : 'このブラウザはプッシュ通知に対応していません。',
     };
   }
@@ -69,7 +76,7 @@ export function getPushSupportStatus(): PushSupportInfo {
       isIos: true,
       isStandalone: false,
       permission: Notification.permission,
-      reason: 'iPhoneではホーム画面に追加した「デバカレ」アプリから開くと通知をONにできます。',
+      reason: `iPhoneではホーム画面に追加した「${getAppDisplayName()}」アプリから開くと通知をONにできます。`,
     };
   }
 
@@ -218,7 +225,7 @@ export async function unsubscribeDevicePush(): Promise<void> {
  * 端末単体で今すぐ通知が届くか確認できるテスト通知（Service Worker優先＋直接Notificationフォールバックで絶対に固まらない）
  */
 export async function sendLocalTestNotification(
-  title = '🔔 デバカレ テスト通知',
+  title = `🔔 ${getAppDisplayName()} テスト通知`,
   body = 'プッシュ通知の表示は正常に動作しています✨'
 ): Promise<void> {
   const perm = await requestNotificationPermissionOnly();

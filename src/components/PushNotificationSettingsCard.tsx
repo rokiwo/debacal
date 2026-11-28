@@ -1,4 +1,4 @@
-import React, { useMemo, useState } from 'react';
+import React, { useEffect, useMemo, useState } from 'react';
 import { Bell, BellOff, ChevronDown, Copy, Check, Send, Server } from 'lucide-react';
 import {
   CoupleMetadata,
@@ -8,6 +8,7 @@ import {
 } from '../types/calendar';
 import {
   CLOUDFLARE_WORKER_PUSH_RELAY_CODE,
+  getAppDisplayName,
   getPushSupportStatus,
   normalizePushNotificationConfig,
   sendLocalTestNotification,
@@ -42,6 +43,11 @@ export const PushNotificationSettingsCard: React.FC<PushNotificationSettingsCard
 
   const [relayUrlDraft, setRelayUrlDraft] = useState(config.relayUrl || '');
   const [vapidDraft, setVapidDraft] = useState(config.vapidPublicKey || '');
+
+  useEffect(() => {
+    if (config.relayUrl) setRelayUrlDraft(config.relayUrl);
+    if (config.vapidPublicKey) setVapidDraft(config.vapidPublicKey);
+  }, [config.relayUrl, config.vapidPublicKey]);
 
   const commitMyPrefs = (patch: Partial<PartnerPushPrefs>) => {
     const nowIso = new Date().toISOString();
@@ -89,7 +95,7 @@ export const PushNotificationSettingsCard: React.FC<PushNotificationSettingsCard
     setBusy(true);
     try {
       await sendLocalTestNotification(
-        '🔔 デバカレ テスト通知',
+        `🔔 ${getAppDisplayName()} テスト通知`,
         `${myProfile.avatar} ${myProfile.name}さんのスマホへ正常に届きました✨`
       );
       setMsg({ type: 'ok', text: '✅ テスト通知を送信しました！通知バーをご確認ください。' });
