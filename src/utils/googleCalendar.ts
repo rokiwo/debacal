@@ -1979,9 +1979,10 @@ export async function syncWithGoogleCalendar(
           .filter((ev) => {
             if (!ev || !ev.isTask || ev.deletedAt) return false;
             if (!shouldSyncTaskWithTarget(ev, target.key, target.defaultCreator)) return false;
-            if (!ev.googleTaskId || !ev.googleTaskSynced) return true;
-            const evUpdatedMs = Date.parse(ev.updatedAt || '') || 0;
-            return evUpdatedMs > lastSyncedMs;
+            // Google側とすでに同期済み（googleTaskIdあり ＆ googleTaskSynced===true）のタスクは
+            // 再プッシュしない（Geminiから取り込んだタスクの不要な書き換え・二重登録を完全防止）
+            if (ev.googleTaskId && ev.googleTaskSynced) return false;
+            return true;
           })
           .map((ev) => {
             const isShop = Boolean(ev.isShoppingItem);
