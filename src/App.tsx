@@ -2744,8 +2744,8 @@ export const App: React.FC = () => {
               },
               updatedAt: nowIso,
             };
-            void commitStore(nextStore);
-            showToast('📸 お気に入り写真設定を保存しました✨');
+            void commitStore(nextStore, false, false);
+            showToast('📸 この端末の起動時写真を保存しました✨');
           }}
           onPreviewWelcomeImage={(cfg) => {
             setWelcomePreviewConfig(cfg);
@@ -2918,7 +2918,7 @@ export const App: React.FC = () => {
               },
               updatedAt: nowIso,
             };
-            void commitStore(nextStore);
+            void commitStore(nextStore, false, false);
           }}
           onToggleTaskComplete={handleToggleTaskComplete}
         />

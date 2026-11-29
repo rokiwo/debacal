@@ -339,25 +339,8 @@ export function mergeCalendarStores(
   const localMeta = local.metadata;
   const remoteMeta = remote.metadata;
 
-  // 📸 お気に入り写真・ウェルカム設定のマージ保護（updatedAt がある場合は削除も含めて新しい方を優先）
-  const localWelcome = localMeta?.welcomeImageConfig;
-  const remoteWelcome = remoteMeta?.welcomeImageConfig;
-  let mergedWelcome: WelcomeImageConfig | undefined = localWelcome || remoteWelcome;
-
-  if (localWelcome?.updatedAt || remoteWelcome?.updatedAt) {
-    mergedWelcome =
-      toTimeMs(remoteWelcome?.updatedAt) > toTimeMs(localWelcome?.updatedAt)
-        ? remoteWelcome
-        : localWelcome;
-  } else if (localWelcome?.dataUrl) {
-    mergedWelcome = localWelcome;
-  } else if (remoteWelcome?.dataUrl) {
-    mergedWelcome = remoteWelcome;
-  } else if (localWelcome) {
-    mergedWelcome = localWelcome;
-  } else if (remoteWelcome) {
-    mergedWelcome = remoteWelcome;
-  }
+  // 📸 起動時お気に入り写真は端末ごとの個別保存（相手の変更で自分の写真が上書きされない）
+  const mergedWelcome: WelcomeImageConfig | undefined = localMeta?.welcomeImageConfig;
 
   // 👫 パートナーA / B のアイコン・プロフィールマージ保護（相手端末の同期でアイコンが初期化されるのを完全防止）
   const mergePartnerProfile = (
@@ -766,8 +749,15 @@ export async function syncWithGitHub(
       mergedStore = mergeCalendarStores(localStore, remoteStore);
     }
 
-    // マージ後のストアを暗号化してGistへ保存
-    const encrypted = await encryptCalendarStore(mergedStore, effectivePass);
+    // マージ後のストアを暗号化してGistへ保存（起動時お気に入り写真は端末個別保存のためクラウドへ載せない）
+    const storeForCloud: CalendarDataStore = {
+      ...mergedStore,
+      metadata: {
+        ...mergedStore.metadata,
+        welcomeImageConfig: undefined,
+      },
+    };
+    const encrypted = await encryptCalendarStore(storeForCloud, effectivePass);
     const patchRes = await fetch(gistUrl, {
       method: 'PATCH',
       headers,
