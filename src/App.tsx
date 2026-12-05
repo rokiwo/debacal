@@ -2254,7 +2254,7 @@ export const App: React.FC = () => {
     [activePartner, beginSync, endSync, gcalSyncConfig, sessionPassword, setStore, showToast, syncConfig]
   );
 
-  // 3分おきの定期チェックで、夫婦クラウド＆Googleカレンダー/Googleタスクを安全に直列自動同期
+  // 1分おきの定期チェックで、夫婦クラウド＆Googleカレンダー/Googleタスクを高速自動同期
   useEffect(() => {
     if (!isLoaded) return;
 
@@ -2263,7 +2263,7 @@ export const App: React.FC = () => {
       void runSerializedCloudSync();
     };
 
-    const intervalId = window.setInterval(runBackgroundSync, 180_000);
+    const intervalId = window.setInterval(runBackgroundSync, 60_000);
     return () => {
       window.clearInterval(intervalId);
     };
