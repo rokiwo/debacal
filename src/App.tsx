@@ -2124,21 +2124,75 @@ export const App: React.FC = () => {
     return count;
   }, [activePartner, store.events, store.metadata.partners, store.shifts]);
 
+  const reconcileInFlightLocalEdits = useCallback(
+    (
+      snapshotAtStart: CalendarDataStore,
+      latestNow: CalendarDataStore,
+      mergedStore: CalendarDataStore
+    ): { finalStore: CalendarDataStore; hasInFlightLocalEdit: boolean } => {
+      const reconciledEvents = { ...mergedStore.events };
+      let hasInFlightLocalEdit = false;
+      for (const [evId, curEv] of Object.entries(latestNow.events || {})) {
+        const beforeEv = snapshotAtStart.events?.[evId];
+        const changedDuringSync =
+          !beforeEv ||
+          curEv.updatedAt !== beforeEv.updatedAt ||
+          Boolean(curEv.isCompleted) !== Boolean(beforeEv.isCompleted) ||
+          Boolean(curEv.deletedAt) !== Boolean(beforeEv.deletedAt);
+        if (changedDuringSync) {
+          hasInFlightLocalEdit = true;
+          const syncedEv = reconciledEvents[evId];
+          reconciledEvents[evId] = {
+            ...curEv,
+            googleTaskId: curEv.googleTaskId || syncedEv?.googleTaskId,
+            googleTaskListId: curEv.googleTaskListId || syncedEv?.googleTaskListId,
+            googleEventId: curEv.googleEventId || syncedEv?.googleEventId,
+            googleEventIds: {
+              ...(syncedEv?.googleEventIds || {}),
+              ...(curEv.googleEventIds || {}),
+            },
+            ...(curEv.isTask ? { googleTaskSynced: false } : { googleCalSynced: false }),
+          };
+        }
+      }
+      return {
+        finalStore: {
+          ...mergedStore,
+          events: reconciledEvents,
+        },
+        hasInFlightLocalEdit,
+      };
+    },
+    []
+  );
+
   const handleTriggerGoogleCalendarSync = useCallback(
     async (configOverride?: GoogleCalendarSyncConfig): Promise<string> => {
-      const curStore = latestStoreRef.current;
+      if (gcalSyncInFlightRef.current) {
+        gcalSyncPendingRef.current = true;
+        showToast('🔄 Google同期を実行中です。完了後に自動で最新化します');
+        return '同期実行中';
+      }
+      const snapshotAtStart = latestStoreRef.current;
       const cfg = configOverride
         ? configOverride
         : loadGoogleCalendarSyncConfig(
-            curStore.metadata?.googleCalendarSyncConfig || gcalSyncConfig
+            snapshotAtStart.metadata?.googleCalendarSyncConfig || gcalSyncConfig
           );
+      gcalSyncInFlightRef.current = true;
       beginSync();
       try {
-        void saveLocalBackupSnapshot(curStore, 'Google手動同期前', {
+        void saveLocalBackupSnapshot(snapshotAtStart, 'Google手動同期前', {
           minIntervalMs: 10 * 60 * 1000,
         });
-        const gcalRes = await syncWithGoogleCalendar(curStore, cfg, activePartner);
-        let workingStore = mergeCalendarStores(latestStoreRef.current, gcalRes.nextStore);
+        const gcalRes = await syncWithGoogleCalendar(snapshotAtStart, cfg, activePartner);
+        const safeAfterGcal = mergeCalendarStores(latestStoreRef.current, gcalRes.nextStore);
+        const { finalStore: reconciledAfterGcal, hasInFlightLocalEdit } =
+          reconcileInFlightLocalEdits(snapshotAtStart, latestStoreRef.current, safeAfterGcal);
+        if (hasInFlightLocalEdit) {
+          gcalSyncPendingRef.current = true;
+        }
+        let workingStore = reconciledAfterGcal;
         setStore(workingStore);
         if (workingStore.metadata?.googleCalendarSyncConfig) {
           const mergedGcalCfg = loadGoogleCalendarSyncConfig(
@@ -2182,10 +2236,26 @@ export const App: React.FC = () => {
         showToast(msg);
         throw err;
       } finally {
+        gcalSyncInFlightRef.current = false;
         endSync();
+        if (gcalSyncPendingRef.current) {
+          gcalSyncPendingRef.current = false;
+          void runSerializedGoogleSync();
+        }
       }
     },
-    [activePartner, beginSync, endSync, gcalSyncConfig, sessionPassword, setStore, showToast, syncConfig]
+    [
+      activePartner,
+      beginSync,
+      endSync,
+      gcalSyncConfig,
+      reconcileInFlightLocalEdits,
+      runSerializedGoogleSync,
+      sessionPassword,
+      setStore,
+      showToast,
+      syncConfig,
+    ]
   );
 
   const handleTriggerCloudSync = useCallback(
@@ -2203,18 +2273,30 @@ export const App: React.FC = () => {
           workingStore.metadata?.googleCalendarSyncConfig || gcalSyncConfig
         );
 
-        // Googleカレンダー双方向同期がONなら同時に双方向同期
+        // Googleカレンダー双方向同期がONかつ別同期が未実行なら同時に双方向同期（排他ロック＋通信中変更保護）
         if (
           currentGcalCfg?.enabled &&
-          (currentGcalCfg.partnerAGasUrl || currentGcalCfg.partnerBGasUrl)
+          (currentGcalCfg.partnerAGasUrl || currentGcalCfg.partnerBGasUrl) &&
+          !gcalSyncInFlightRef.current
         ) {
+          gcalSyncInFlightRef.current = true;
+          const snapshotAtGcalStart = latestStoreRef.current;
           try {
             const gcalRes = await syncWithGoogleCalendar(
-              workingStore,
+              snapshotAtGcalStart,
               currentGcalCfg,
               activePartner
             );
-            workingStore = mergeCalendarStores(latestStoreRef.current, gcalRes.nextStore);
+            const mergedAfterGcal = mergeCalendarStores(latestStoreRef.current, gcalRes.nextStore);
+            const { finalStore: reconciled, hasInFlightLocalEdit } = reconcileInFlightLocalEdits(
+              snapshotAtGcalStart,
+              latestStoreRef.current,
+              mergedAfterGcal
+            );
+            if (hasInFlightLocalEdit) {
+              gcalSyncPendingRef.current = true;
+            }
+            workingStore = reconciled;
             if (
               gcalRes.importedCount > 0 ||
               gcalRes.updatedCount > 0 ||
@@ -2224,6 +2306,8 @@ export const App: React.FC = () => {
             }
           } catch {
             // ignore gcal error during manual cloud sync
+          } finally {
+            gcalSyncInFlightRef.current = false;
           }
         }
 
@@ -2249,16 +2333,32 @@ export const App: React.FC = () => {
         throw err;
       } finally {
         endSync();
+        if (gcalSyncPendingRef.current && !gcalSyncInFlightRef.current) {
+          gcalSyncPendingRef.current = false;
+          void runSerializedGoogleSync();
+        }
       }
     },
-    [activePartner, beginSync, endSync, gcalSyncConfig, sessionPassword, setStore, showToast, syncConfig]
+    [
+      activePartner,
+      beginSync,
+      endSync,
+      gcalSyncConfig,
+      reconcileInFlightLocalEdits,
+      runSerializedGoogleSync,
+      sessionPassword,
+      setStore,
+      showToast,
+      syncConfig,
+    ]
   );
 
-  // 1分おきの定期チェックで、夫婦クラウド＆Googleカレンダー/Googleタスクを高速自動同期
+  // 1分おきの定期チェックで、夫婦クラウド＆Googleカレンダー/Googleタスクを高速自動同期（非表示タブ時はスキップ）
   useEffect(() => {
     if (!isLoaded) return;
 
     const runBackgroundSync = () => {
+      if (typeof document !== 'undefined' && document.visibilityState !== 'visible') return;
       void runSerializedGoogleSync();
       void runSerializedCloudSync();
     };

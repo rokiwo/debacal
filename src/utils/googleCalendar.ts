@@ -2019,15 +2019,20 @@ export async function syncWithGoogleCalendar(
     return { target, deletions, upserts, taskDeletions, taskUpserts };
   });
 
-  // 全ターゲットへ並列POST（GAS側で byPairCalId ＆ updatedAt 競合保護があるため1往復で完結）
+  // 全ターゲットへ並列POST（GAS側で byPairCalId ＆ updatedAt 競合保護があるため1往復で完結・20秒タイムアウト保護付き）
   const fetchedResults = await Promise.all(
     preparedTargets.map(async (item) => {
+      const controller = typeof AbortController !== 'undefined' ? new AbortController() : null;
+      const timeoutId = controller
+        ? globalThis.setTimeout(() => controller.abort(), 20_000)
+        : null;
       try {
         const res = await fetch(item.target.gasUrl, {
           method: 'POST',
           headers: {
             'Content-Type': 'text/plain;charset=utf-8',
           },
+          signal: controller?.signal,
           body: JSON.stringify({
             action: 'sync',
             calendarId: item.target.calendarId,
@@ -2049,11 +2054,18 @@ export async function syncWithGoogleCalendar(
         }
         return { ...item, data, error: null as Error | null };
       } catch (err) {
+        const isAbort = err instanceof Error && err.name === 'AbortError';
         return {
           ...item,
           data: null as GasSyncResponse | null,
-          error: err instanceof Error ? err : new Error(String(err)),
+          error: isAbort
+            ? new Error('Googleカレンダー同期がタイムアウトしました（20秒）')
+            : err instanceof Error
+            ? err
+            : new Error(String(err)),
         };
+      } finally {
+        if (timeoutId !== null) globalThis.clearTimeout(timeoutId);
       }
     })
   );
