@@ -903,6 +903,7 @@ export const App: React.FC = () => {
   const gcalSyncTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
   const gcalSyncInFlightRef = useRef<boolean>(false);
   const gcalSyncPendingRef = useRef<boolean>(false);
+  const runSerializedGoogleSyncRef = useRef<() => Promise<void>>(async () => {});
   const shiftPushTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
   const lastFocusGoogleSyncAtRef = useRef<number>(Date.now());
 
@@ -939,6 +940,16 @@ export const App: React.FC = () => {
         );
         setGcalSyncConfig(mergedGcalCfg);
         saveGoogleCalendarSyncConfig(mergedGcalCfg);
+      }
+      // 相手端末で完了・編集された未同期の買い物／タスクがクラウドから届いた場合、Google ToDo側にも追従反映する
+      const hasUnpushedTaskFromPartner = Object.values(finalMerged.events || {}).some(
+        (ev) => ev && !ev.deletedAt && ev.isTask && ev.googleTaskSynced === false
+      );
+      if (hasUnpushedTaskFromPartner && !gcalSyncInFlightRef.current) {
+        if (gcalSyncTimerRef.current) clearTimeout(gcalSyncTimerRef.current);
+        gcalSyncTimerRef.current = setTimeout(() => {
+          void runSerializedGoogleSyncRef.current();
+        }, 400);
       }
     } catch {
       // オフライン時はローカル保存を維持
@@ -1063,7 +1074,11 @@ export const App: React.FC = () => {
     syncConfig,
   ]);
 
-  // 画面復帰時（日付が変わった翌朝や別タブから戻ったとき等）に未完了の買い物タスクを今日へ自動繰越＋Google同期
+  // 画面復帰時（アプリを開き直した・別タブから戻ったとき等）に夫婦クラウド同期＋Google同期を即実行
+  useEffect(() => {
+    runSerializedGoogleSyncRef.current = runSerializedGoogleSync;
+  }, [runSerializedGoogleSync]);
+
   useEffect(() => {
     if (!isLoaded) return;
     const triggerFocusSync = () => {
@@ -1073,8 +1088,10 @@ export const App: React.FC = () => {
         void saveLocalStore(rolled.nextStore, sessionPassword || undefined);
       }
       const nowMs = Date.now();
-      if (nowMs - lastFocusGoogleSyncAtRef.current < 10_000) return;
+      if (nowMs - lastFocusGoogleSyncAtRef.current < 5_000) return;
       lastFocusGoogleSyncAtRef.current = nowMs;
+      // 相手の買い物完了・予定追加を最速で受け取るため、必ず夫婦クラウド同期（Gist）も即実行する
+      void runSerializedCloudSync();
       void runSerializedGoogleSync();
     };
     const handleVisibilityChange = () => {
@@ -1088,7 +1105,15 @@ export const App: React.FC = () => {
       window.removeEventListener('focus', triggerFocusSync);
       document.removeEventListener('visibilitychange', handleVisibilityChange);
     };
-  }, [isLoaded, runSerializedGoogleSync]);
+  }, [isLoaded, runSerializedCloudSync, runSerializedGoogleSync, sessionPassword, setStore]);
+
+  // 買い物リスト・タスク画面を開いた瞬間にも夫婦クラウドを即同期し、相手の完了チェックをすぐ反映
+  useEffect(() => {
+    if (!isLoaded) return;
+    if (shoppingListOpen || taskManagerOpen) {
+      void runSerializedCloudSync();
+    }
+  }, [isLoaded, shoppingListOpen, taskManagerOpen, runSerializedCloudSync]);
 
   // ストア変更時のローカル保存＆自動クラウド同期＆自動Googleカレンダー/タスク双方向同期
   const commitStore = useCallback(
