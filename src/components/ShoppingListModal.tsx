@@ -38,67 +38,24 @@ interface ShoppingListModalProps {
   isSyncing?: boolean;
 }
 
-type ShoppingCategory = 'food' | 'daily' | 'other';
-type FilterCategory = 'all' | ShoppingCategory;
-
-const CATEGORY_DEFS: {
-  id: ShoppingCategory;
-  label: string;
-  shortLabel: string;
-  icon: string;
-  badgeClass: string;
-}[] = [
-  {
-    id: 'food',
-    label: '🥦 食材・スーパー',
-    shortLabel: '食材',
-    icon: '🥦',
-    badgeClass: 'bg-emerald-50 text-emerald-700 border-emerald-200',
-  },
-  {
-    id: 'daily',
-    label: '🧻 日用品・ドラッグ',
-    shortLabel: '日用品',
-    icon: '🧻',
-    badgeClass: 'bg-sky-50 text-sky-700 border-sky-200',
-  },
-  {
-    id: 'other',
-    label: '🎁 ほしい物・その他',
-    shortLabel: 'ほしい物',
-    icon: '🎁',
-    badgeClass: 'bg-purple-50 text-purple-700 border-purple-200',
-  },
+const QUICK_PRESET_ITEMS: { label: string; icon: string }[] = [
+  { label: '牛乳', icon: '🥛' },
+  { label: '卵', icon: '🥚' },
+  { label: 'パン', icon: '🍞' },
+  { label: 'お米', icon: '🍚' },
+  { label: '納豆・豆腐', icon: '🫘' },
+  { label: '野菜', icon: '🥬' },
+  { label: 'お肉', icon: '🥩' },
+  { label: '飲み物・お茶', icon: '🍵' },
+  { label: 'トイレットペーパー', icon: '🧻' },
+  { label: 'ティッシュ', icon: '🤧' },
+  { label: '洗濯洗剤', icon: '🧺' },
+  { label: '食器用洗剤', icon: '🫧' },
+  { label: 'シャンプー・石鹸', icon: '🧴' },
+  { label: 'ゴミ袋', icon: '🗑️' },
+  { label: 'ラップ・ホイル', icon: '📦' },
+  { label: '電池', icon: '🔋' },
 ];
-
-const QUICK_PRESET_ITEMS: { label: string; category: ShoppingCategory; icon: string }[] = [
-  { label: '牛乳', category: 'food', icon: '🥛' },
-  { label: '卵', category: 'food', icon: '🥚' },
-  { label: 'パン', category: 'food', icon: '🍞' },
-  { label: 'お米', category: 'food', icon: '🍚' },
-  { label: '納豆・豆腐', category: 'food', icon: '🫘' },
-  { label: '野菜', category: 'food', icon: '🥬' },
-  { label: 'お肉', category: 'food', icon: '🥩' },
-  { label: '飲み物・お茶', category: 'food', icon: '🍵' },
-  { label: 'トイレットペーパー', category: 'daily', icon: '🧻' },
-  { label: 'ティッシュ', category: 'daily', icon: '🤧' },
-  { label: '洗濯洗剤', category: 'daily', icon: '🧺' },
-  { label: '食器用洗剤', category: 'daily', icon: '🫧' },
-  { label: 'シャンプー・石鹸', category: 'daily', icon: '🧴' },
-  { label: 'ゴミ袋', category: 'daily', icon: '🗑️' },
-  { label: 'ラップ・ホイル', category: 'daily', icon: '📦' },
-  { label: '電池', category: 'other', icon: '🔋' },
-];
-
-function inferShoppingCategory(title: string, fallback: ShoppingCategory): ShoppingCategory {
-  if (/牛乳|卵|たまご|パン|米|お米|肉|魚|野菜|玉ねぎ|にんじん|キャベツ|レタス|トマト|納豆|豆腐|チーズ|バター|ヨーグルト|お茶|水|コーヒー|ビール|調味料|醤油|マヨネーズ|冷凍|お菓子/.test(title)) {
-    return 'food';
-  }
-  if (/ペーパー|ティッシュ|洗剤|シャンプー|リンス|ボディソープ|石鹸|歯磨き|歯ブラシ|ゴミ袋|ラップ|ホイル|スポンジ|柔軟剤|漂白剤|オムツ|おむつ|薬|マスク/.test(title)) {
-    return 'daily';
-  }
-  return fallback;
-}
 
 export const ShoppingListModal: React.FC<ShoppingListModalProps> = ({
   events,
@@ -117,14 +74,11 @@ export const ShoppingListModal: React.FC<ShoppingListModalProps> = ({
   const [inputTitle, setInputTitle] = useState('');
   const [inputMemo, setInputMemo] = useState('');
   const [inputDate, setInputDate] = useState('');
-  const [selectedCategory, setSelectedCategory] = useState<ShoppingCategory>('food');
-  const [filterCategory, setFilterCategory] = useState<FilterCategory>('all');
   const [isListening, setIsListening] = useState(false);
   const [editingId, setEditingId] = useState<string | null>(null);
   const [editTitle, setEditTitle] = useState('');
   const [editMemo, setEditMemo] = useState('');
   const [editDate, setEditDate] = useState('');
-  const [editCat, setEditCat] = useState<ShoppingCategory>('food');
 
   const recognitionRef = useRef<any>(null);
 
@@ -144,26 +98,18 @@ export const ShoppingListModal: React.FC<ShoppingListModalProps> = ({
       );
   }, [activePartner, events]);
 
-  const filteredItems = useMemo(() => {
-    if (filterCategory === 'all') return shoppingItems;
-    return shoppingItems.filter(
-      (item) => (item.shoppingCategory || inferShoppingCategory(item.title, 'food')) === filterCategory
-    );
-  }, [filterCategory, shoppingItems]);
-
   const unboughtItems = useMemo(
-    () => filteredItems.filter((item) => !item.isCompleted),
-    [filteredItems]
+    () => shoppingItems.filter((item) => !item.isCompleted),
+    [shoppingItems]
   );
   const boughtItems = useMemo(
-    () => filteredItems.filter((item) => Boolean(item.isCompleted)),
-    [filteredItems]
+    () => shoppingItems.filter((item) => Boolean(item.isCompleted)),
+    [shoppingItems]
   );
 
   const handleAddItemsFromText = (
     rawText: string,
     memoText = '',
-    forceCategory?: ShoppingCategory,
     buyDateStr = ''
   ) => {
     const cleaned = rawText
@@ -171,9 +117,9 @@ export const ShoppingListModal: React.FC<ShoppingListModalProps> = ({
       .trim();
     if (!cleaned) return;
 
-    // 「、」「,」「／」「改行」または「牛乳と卵」などで分割してまとめて登録可能
+    // 「、」「,」「／」「改行」で分割してまとめて登録可能（※半角「/」は「キャベツ1/2」等を壊さないため区切りにしない）
     const parts = cleaned
-      .split(/[、,，／/\n]+/)
+      .split(/[、,，／\n]+/)
       .map((s) => s.trim())
       .filter(Boolean);
 
@@ -189,7 +135,7 @@ export const ShoppingListModal: React.FC<ShoppingListModalProps> = ({
       const splitRes = splitShoppingTitleAndQuantity(parts[i]);
       const itemTitle = splitRes.title || parts[i];
       const mergedMemo = [splitRes.quantity, memoText.trim()].filter(Boolean).join(' / ');
-      // すでに購入済み履歴に同じ名前のものがあれば未購入に戻して再利用
+      // すでに購入済み履歴に同じ名前のものがあれば未購入に戻して再利用（登録者と個数は今回の入力で上書き）
       const existingBought = shoppingItems.find(
         (it) => it.isCompleted && it.title.trim().toLowerCase() === itemTitle.toLowerCase()
       );
@@ -199,11 +145,8 @@ export const ShoppingListModal: React.FC<ShoppingListModalProps> = ({
           isCompleted: false,
           date: effectiveDate,
           shoppingHasDate: hasBuyDate,
-          memo: mergedMemo || existingBought.memo,
-          shoppingCategory:
-            forceCategory ||
-            existingBought.shoppingCategory ||
-            inferShoppingCategory(itemTitle, selectedCategory),
+          memo: mergedMemo || undefined,
+          createdBy: activePartner,
           updatedAt: nowIso,
         });
         continue;
@@ -228,7 +171,6 @@ export const ShoppingListModal: React.FC<ShoppingListModalProps> = ({
         continue;
       }
 
-      const cat = forceCategory || inferShoppingCategory(itemTitle, selectedCategory);
       toSave.push({
         id: `shop_${Date.now()}_${i}_${Math.random().toString(36).slice(2, 6)}`,
         date: effectiveDate,
@@ -239,7 +181,6 @@ export const ShoppingListModal: React.FC<ShoppingListModalProps> = ({
         memo: mergedMemo || undefined,
         isTask: true,
         isShoppingItem: true,
-        shoppingCategory: cat,
         shoppingHasDate: hasBuyDate,
         isCompleted: false,
         notifyTarget: 'both',
@@ -259,7 +200,7 @@ export const ShoppingListModal: React.FC<ShoppingListModalProps> = ({
   const handleSubmitForm = (e: React.FormEvent) => {
     e.preventDefault();
     if (!inputTitle.trim()) return;
-    handleAddItemsFromText(inputTitle, inputMemo, undefined, inputDate);
+    handleAddItemsFromText(inputTitle, inputMemo, inputDate);
     setInputTitle('');
     setInputMemo('');
     setInputDate('');
@@ -312,7 +253,6 @@ export const ShoppingListModal: React.FC<ShoppingListModalProps> = ({
     setEditTitle(item.title);
     setEditMemo(item.memo || '');
     setEditDate(item.shoppingHasDate ? item.date : '');
-    setEditCat(item.shoppingCategory || inferShoppingCategory(item.title, 'food'));
   };
 
   const saveEdit = (item: ScheduleEvent) => {
@@ -324,15 +264,9 @@ export const ShoppingListModal: React.FC<ShoppingListModalProps> = ({
       memo: editMemo.trim() || undefined,
       date: hasBuyDate ? editDate.trim() : item.date || getLocalTodayStr(),
       shoppingHasDate: hasBuyDate,
-      shoppingCategory: editCat,
       updatedAt: new Date().toISOString(),
     });
     setEditingId(null);
-  };
-
-  const getCategoryBadge = (item: ScheduleEvent) => {
-    const catId = item.shoppingCategory || inferShoppingCategory(item.title, 'food');
-    return CATEGORY_DEFS.find((c) => c.id === catId) || CATEGORY_DEFS[0];
   };
 
   const swipe = useSheetSwipeDismiss(onClose);
@@ -405,24 +339,6 @@ export const ShoppingListModal: React.FC<ShoppingListModalProps> = ({
             onSubmit={handleSubmitForm}
             className="bg-white rounded-2xl p-3 border-2 border-emerald-200 shadow-xs space-y-2.5"
           >
-            {/* カテゴリ選択ピル */}
-            <div className="flex items-center gap-1.5 flex-wrap">
-              {CATEGORY_DEFS.map((cat) => (
-                <button
-                  key={cat.id}
-                  type="button"
-                  onClick={() => setSelectedCategory(cat.id)}
-                  className={`px-2.5 py-1 rounded-xl font-extrabold text-[11px] border transition-all ${
-                    selectedCategory === cat.id
-                      ? 'bg-emerald-600 text-white border-emerald-600 shadow-2xs'
-                      : 'bg-stone-50 text-stone-600 border-stone-200 hover:bg-stone-100'
-                  }`}
-                >
-                  {cat.label}
-                </button>
-              ))}
-            </div>
-
             <div className="flex items-center gap-1.5">
               <input
                 type="text"
@@ -505,7 +421,7 @@ export const ShoppingListModal: React.FC<ShoppingListModalProps> = ({
                       key={preset.label}
                       type="button"
                       disabled={alreadyUnbought}
-                      onClick={() => handleAddItemsFromText(preset.label, '', preset.category)}
+                      onClick={() => handleAddItemsFromText(preset.label)}
                       className={`px-2.5 py-1 rounded-xl font-bold text-[11px] border flex items-center gap-1 transition-all ${
                         alreadyUnbought
                           ? 'bg-emerald-50 text-emerald-600 border-emerald-200 opacity-60'
@@ -542,43 +458,7 @@ export const ShoppingListModal: React.FC<ShoppingListModalProps> = ({
             </details>
           </div>
 
-          {/* 3. カテゴリ絞り込みタブ */}
-          <div className="flex items-center gap-1.5 overflow-x-auto no-scrollbar pb-0.5">
-            <button
-              type="button"
-              onClick={() => setFilterCategory('all')}
-              className={`px-3 py-1.5 rounded-xl font-extrabold text-[11px] shrink-0 transition-all ${
-                filterCategory === 'all'
-                  ? 'bg-stone-800 text-white shadow-2xs'
-                  : 'bg-white text-stone-600 border border-stone-200'
-              }`}
-            >
-              すべて ({shoppingItems.filter((i) => !i.isCompleted).length})
-            </button>
-            {CATEGORY_DEFS.map((cat) => {
-              const count = shoppingItems.filter(
-                (i) =>
-                  !i.isCompleted &&
-                  (i.shoppingCategory || inferShoppingCategory(i.title, 'food')) === cat.id
-              ).length;
-              return (
-                <button
-                  key={cat.id}
-                  type="button"
-                  onClick={() => setFilterCategory(cat.id)}
-                  className={`px-3 py-1.5 rounded-xl font-extrabold text-[11px] shrink-0 transition-all ${
-                    filterCategory === cat.id
-                      ? 'bg-emerald-600 text-white shadow-2xs'
-                      : 'bg-white text-stone-600 border border-stone-200'
-                  }`}
-                >
-                  {cat.icon} {cat.shortLabel} ({count})
-                </button>
-              );
-            })}
-          </div>
-
-          {/* 4. 買うものリスト（未購入） */}
+          {/* 3. 買うものリスト（未購入） */}
           <div className="space-y-2">
             <div className="flex items-center justify-between px-1">
               <h3 className="font-black text-stone-800 text-xs flex items-center gap-1.5">
@@ -605,7 +485,6 @@ export const ShoppingListModal: React.FC<ShoppingListModalProps> = ({
             ) : (
               <div className="space-y-1.5">
                 {unboughtItems.map((item) => {
-                  const catBadge = getCategoryBadge(item);
                   const creator = metadata.partners[item.createdBy || 'partnerA'];
                   const isEditing = editingId === item.id;
 
@@ -615,22 +494,6 @@ export const ShoppingListModal: React.FC<ShoppingListModalProps> = ({
                         key={item.id}
                         className="p-3 rounded-2xl bg-white border-2 border-emerald-400 space-y-2 shadow-xs"
                       >
-                        <div className="flex items-center gap-1.5 flex-wrap">
-                          {CATEGORY_DEFS.map((cat) => (
-                            <button
-                              key={cat.id}
-                              type="button"
-                              onClick={() => setEditCat(cat.id)}
-                              className={`px-2 py-0.5 rounded-lg font-bold text-[10px] border ${
-                                editCat === cat.id
-                                  ? 'bg-emerald-600 text-white border-emerald-600'
-                                  : 'bg-stone-50 text-stone-600 border-stone-200'
-                              }`}
-                            >
-                              {cat.label}
-                            </button>
-                          ))}
-                        </div>
                         <input
                           type="text"
                           value={editTitle}
@@ -703,15 +566,10 @@ export const ShoppingListModal: React.FC<ShoppingListModalProps> = ({
                           <Square className="w-5 h-5 text-emerald-500" />
                         </button>
                         <div className="flex flex-col gap-1 min-w-0 flex-1">
-                          {/* 1行目：商品名・種別 */}
+                          {/* 1行目：商品名 */}
                           <div className="w-full flex items-center gap-1.5 flex-wrap">
                             <span className="font-black text-stone-800 text-sm break-words">
                               {item.title}
-                            </span>
-                            <span
-                              className={`px-1.5 py-0.5 rounded-md text-[10px] font-bold border shrink-0 ${catBadge.badgeClass}`}
-                            >
-                              {catBadge.icon} {catBadge.shortLabel}
                             </span>
                           </div>
                           {/* 2行目：個数（未指定は1個） */}

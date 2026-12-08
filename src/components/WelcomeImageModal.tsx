@@ -153,13 +153,13 @@ export const WelcomeImageModal: React.FC<WelcomeImageModalProps> = ({
       .sort((a, b) => a.date.localeCompare(b.date) || (a.startTime || '').localeCompare(b.startTime || ''));
   }, [activePartner, dateStr, store.events]);
 
-  // 🛒 今日の買い物タスク（👫夫婦共有：今日以前で未完了のもの）
+  // 🛒 今日の買い物タスク（👫夫婦共有：買う日未指定 または 今日以前で未完了のもの）
   const todayShoppingTasks = useMemo(() => {
     return Object.values(store.events || {})
       .filter((ev) => {
         if (!ev || ev.deletedAt || !ev.isShoppingItem || ev.isCompleted) return false;
         if (!isEventVisibleToPartner(ev, activePartner)) return false;
-        return !ev.date || ev.date <= dateStr;
+        return !ev.shoppingHasDate || !ev.date || ev.date <= dateStr;
       })
       .sort((a, b) => (b.updatedAt || '').localeCompare(a.updatedAt || ''));
   }, [activePartner, dateStr, store.events]);
@@ -466,19 +466,6 @@ export const WelcomeImageModal: React.FC<WelcomeImageModalProps> = ({
                         <span>🛒 買い物タスク（👫夫婦共有・{todayShoppingTasks.length}件）</span>
                       </div>
                       {todayShoppingTasks.map((t) => {
-                        const shopCatId =
-                          t.shoppingCategory ||
-                          (/牛乳|卵|たまご|パン|米|肉|魚|野菜|納豆|豆腐|チーズ|バター|お茶|水|醤油|味噌|七味|鰹節|チョコ|お菓子/.test(t.title)
-                            ? 'food'
-                            : /ペーパー|ティッシュ|洗剤|ブライト|柔軟剤|シャンプー|歯磨き|化粧水|ゴミ袋|ラップ|スポンジ|マスク/.test(t.title)
-                            ? 'daily'
-                            : 'other');
-                        const shopCatBadge =
-                          shopCatId === 'food'
-                            ? { label: '🥦 食材', cls: 'bg-emerald-50 text-emerald-700 border-emerald-200' }
-                            : shopCatId === 'daily'
-                            ? { label: '🧻 日用品', cls: 'bg-sky-50 text-sky-700 border-sky-200' }
-                            : { label: '🎁 ほしい物', cls: 'bg-purple-50 text-purple-700 border-purple-200' };
                         const shopCreator = store.metadata.partners[t.createdBy || 'partnerA'];
                         return (
                           <div
@@ -495,13 +482,10 @@ export const WelcomeImageModal: React.FC<WelcomeImageModalProps> = ({
                               <Square className="w-4 h-4 text-emerald-500" />
                             </button>
                             <div className="flex flex-col gap-0.5 min-w-0 flex-1">
-                              {/* 1行目：商品名・種別 */}
+                              {/* 1行目：商品名 */}
                               <div className="w-full flex items-center gap-1.5 flex-wrap">
                                 <span className="font-extrabold text-xs text-stone-800 break-words">
                                   🛒 {t.title}
-                                </span>
-                                <span className={`text-[9px] px-1.5 py-0.2 rounded-md font-bold border shrink-0 ${shopCatBadge.cls}`}>
-                                  {shopCatBadge.label}
                                 </span>
                               </div>
                               {/* 2行目：個数（未指定は1個） */}
