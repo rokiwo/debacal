@@ -377,9 +377,8 @@ export const App: React.FC = () => {
   }, [pushNavLayer]);
 
   const enterCalendarMode = useCallback(() => {
-    setIsWidgetMode(false);
-    pushNavLayer('calendar');
-  }, [pushNavLayer]);
+    closeNavLayer(() => setIsWidgetMode(false));
+  }, [closeNavLayer]);
 
   // Android戻るボタン／iPhone戻るスワイプ（popstate）のインターセプト処理
   useEffect(() => {
@@ -621,10 +620,15 @@ export const App: React.FC = () => {
         return cat;
       });
 
+      const isFreshEmptyStore =
+        Object.keys(loaded.shifts || {}).length === 0 &&
+        Object.keys(loaded.events || {}).length === 0;
       const baseShifts = shouldClearAll ? {} : loaded.shifts || {};
-      const nextShiftsRaw = shouldApplyNursecal202611
-        ? { ...baseShifts, ...createUploaded2026NovShifts('partnerA', nextStamps) }
-        : baseShifts;
+      // ゆうと側シフト削除フラグと同時に立つ新規端末では、2026年11月シフトを一時生成して最新トゥームストーン化しない
+      const nextShiftsRaw =
+        shouldApplyNursecal202611 && !shouldClearYuutoShiftsAndStamps
+          ? { ...baseShifts, ...createUploaded2026NovShifts('partnerA', nextStamps) }
+          : baseShifts;
 
       // 過去の二重登録バグの修復 ＆ 未来日の残業・休日出勤をすべて固定で仮予定に補正
       let shiftsRepaired = false;
@@ -677,9 +681,11 @@ export const App: React.FC = () => {
       const nowIso = new Date().toISOString();
 
       // ご要望：ゆうと側（partnerA）の勤務表（シフトデータ）だけすべて論理削除し、さや側（partnerB）は一切触らない
-      if (shouldClearYuutoShiftsAndStamps) {
+      // （新規端末の空ストアではトゥームストーンを作らず、クラウド上の既存シフトを保護する）
+      let didTombstoneYuutoShifts = false;
+      if (shouldClearYuutoShiftsAndStamps && !isFreshEmptyStore) {
         for (const [k, s] of Object.entries(nextShifts)) {
-          if (!s) continue;
+          if (!s || s.deletedAt) continue;
           if (s.partnerId === 'partnerA' || k.endsWith('_partnerA')) {
             nextShifts[k] = {
               ...s,
@@ -693,15 +699,16 @@ export const App: React.FC = () => {
               updatedAt: nowIso,
               deletedAt: nowIso,
             };
+            didTombstoneYuutoShifts = true;
           }
         }
       }
 
       const hasAnyPresetChange =
         shouldApplyHusband12Presets ||
-        shouldApplyNursecal202611 ||
+        (shouldApplyNursecal202611 && !shouldClearYuutoShiftsAndStamps) ||
         shouldApplySayaPresets ||
-        shouldClearYuutoShiftsAndStamps ||
+        didTombstoneYuutoShifts ||
         hasRenamedToYuuto ||
         shiftsRepaired;
 
@@ -713,7 +720,10 @@ export const App: React.FC = () => {
         daySupports: shouldClearAll ? {} : loaded.daySupports || {},
         categories: nextCategories,
         stamps: nextStamps,
-        updatedAt: hasAnyPresetChange ? nowIso : loaded.updatedAt || nowIso,
+        updatedAt:
+          hasAnyPresetChange && !isFreshEmptyStore
+            ? nowIso
+            : loaded.updatedAt || (isFreshEmptyStore ? '' : nowIso),
       };
       const rolledInitial = rolloverUnfinishedShoppingTasks(rawInitialStore);
       const nextStore = rolledInitial.nextStore;
@@ -779,7 +789,8 @@ export const App: React.FC = () => {
       // 合言葉認証済みの端末のみクラウドから最新データを自動マージ取得 ＋ Googleカレンダー双方向同期
       const initialCfg = loadSyncConfig();
       let currentWorkingStore = nextStore;
-      if (initialCfg.enabled && initialCfg.githubToken) {
+      if (initialCfg.enabled && initialCfg.githubToken && !cloudSyncInFlightRef.current) {
+        cloudSyncInFlightRef.current = true;
         beginSync();
         try {
           const { mergedStore } = await syncWithGitHub(
@@ -804,6 +815,7 @@ export const App: React.FC = () => {
         } catch {
           // オフライン時はローカルデータを維持
         } finally {
+          cloudSyncInFlightRef.current = false;
           endSync();
         }
       }
@@ -816,8 +828,10 @@ export const App: React.FC = () => {
         mounted &&
         activeGcalCfg.enabled &&
         activeGcalCfg.autoSync &&
-        (activeGcalCfg.partnerAGasUrl || activeGcalCfg.partnerBGasUrl)
+        (activeGcalCfg.partnerAGasUrl || activeGcalCfg.partnerBGasUrl) &&
+        !gcalSyncInFlightRef.current
       ) {
+        gcalSyncInFlightRef.current = true;
         beginSync();
         try {
           const gcalRes = await syncWithGoogleCalendar(
@@ -837,8 +851,10 @@ export const App: React.FC = () => {
             if (
               (gcalRes.importedCount > 0 || gcalRes.updatedCount > 0 || gcalRes.pushedCount > 0) &&
               initialCfg.enabled &&
-              initialCfg.githubToken
+              initialCfg.githubToken &&
+              !cloudSyncInFlightRef.current
             ) {
+              cloudSyncInFlightRef.current = true;
               try {
                 const { mergedStore } = await syncWithGitHub(
                   latestStoreRef.current,
@@ -859,12 +875,15 @@ export const App: React.FC = () => {
                 }
               } catch {
                 // ignore
+              } finally {
+                cloudSyncInFlightRef.current = false;
               }
             }
           }
         } catch {
           // ignore background gcal error on startup
         } finally {
+          gcalSyncInFlightRef.current = false;
           endSync();
         }
       }
@@ -883,7 +902,7 @@ export const App: React.FC = () => {
   // 📸 起動時のお気に入り写真・今日の予定＆やることリスト ポップアップ自動表示
   const hasCheckedWelcomeLaunchRef = useRef(false);
   useEffect(() => {
-    if (!isLoaded || hasCheckedWelcomeLaunchRef.current) return;
+    if (!isLoaded || !savedSharedKeyword || hasCheckedWelcomeLaunchRef.current) return;
     hasCheckedWelcomeLaunchRef.current = true;
 
     const welcomeCfg = store.metadata?.welcomeImageConfig;
@@ -894,7 +913,7 @@ export const App: React.FC = () => {
         openWelcomeModal();
       }
     }
-  }, [isLoaded, store.metadata?.welcomeImageConfig, openWelcomeModal]);
+  }, [isLoaded, savedSharedKeyword, store.metadata?.welcomeImageConfig, openWelcomeModal]);
 
   // 連続シフト入力・連続タスク完了時などに古い通信レスポンスが新しい操作を上書きしないための直列化＆デバウンス同期キュー
   const cloudSyncTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
@@ -1194,7 +1213,13 @@ export const App: React.FC = () => {
       saveSyncConfig(nextSyncCfg);
       setSyncConfig(nextSyncCfg);
 
-      // 直ちにクラウドから最新データを同期ダウンロード
+      // 直ちにクラウドから最新データを同期ダウンロード（並列競合防止）
+      if (cloudSyncInFlightRef.current) {
+        cloudSyncPendingRef.current = true;
+        showToast('✨ 合言葉が確認できました！同期完了後に最新化します💕');
+        return { success: true };
+      }
+      cloudSyncInFlightRef.current = true;
       beginSync();
       try {
         const { mergedStore } = await syncWithGitHub(
@@ -1218,6 +1243,7 @@ export const App: React.FC = () => {
         showToast('⚠️ 同期中に一時的なエラーが発生しました');
         return { success: true };
       } finally {
+        cloudSyncInFlightRef.current = false;
         endSync();
       }
     },
@@ -1226,6 +1252,17 @@ export const App: React.FC = () => {
 
   // 🚪 カレンダーの共有を解除（ログアウトしてまっさらな状態に戻す）
   const handleUnshareCalendar = useCallback(async () => {
+    if (cloudSyncTimerRef.current) {
+      clearTimeout(cloudSyncTimerRef.current);
+      cloudSyncTimerRef.current = null;
+    }
+    if (gcalSyncTimerRef.current) {
+      clearTimeout(gcalSyncTimerRef.current);
+      gcalSyncTimerRef.current = null;
+    }
+    cloudSyncPendingRef.current = false;
+    gcalSyncPendingRef.current = false;
+
     setSavedSharedKeyword(null);
     setSavedSharedKeywordState(null);
     const nextSyncCfg = loadSyncConfig();
@@ -2142,7 +2179,7 @@ export const App: React.FC = () => {
     }
     for (const s of Object.values(store.shifts || {})) {
       if (!s || s.deletedAt) continue;
-      if (s.partnerId === otherId && (Date.parse(s.updatedAt || s.createdAt) || 0) > mySeenMs) {
+      if (s.createdBy === otherId && (Date.parse(s.updatedAt || s.createdAt) || 0) > mySeenMs) {
         count++;
       }
     }
@@ -2156,6 +2193,7 @@ export const App: React.FC = () => {
       mergedStore: CalendarDataStore
     ): { finalStore: CalendarDataStore; hasInFlightLocalEdit: boolean } => {
       const reconciledEvents = { ...mergedStore.events };
+      const reconciledShifts = { ...mergedStore.shifts };
       let hasInFlightLocalEdit = false;
       for (const [evId, curEv] of Object.entries(latestNow.events || {})) {
         const beforeEv = snapshotAtStart.events?.[evId];
@@ -2180,10 +2218,30 @@ export const App: React.FC = () => {
           };
         }
       }
+      for (const [shiftId, curShift] of Object.entries(latestNow.shifts || {})) {
+        const beforeShift = snapshotAtStart.shifts?.[shiftId];
+        const shiftChangedDuringSync =
+          !beforeShift ||
+          curShift.updatedAt !== beforeShift.updatedAt ||
+          Boolean(curShift.deletedAt) !== Boolean(beforeShift.deletedAt);
+        if (shiftChangedDuringSync) {
+          hasInFlightLocalEdit = true;
+          const syncedShift = reconciledShifts[shiftId];
+          reconciledShifts[shiftId] = {
+            ...curShift,
+            googleEventIds: {
+              ...(syncedShift?.googleEventIds || {}),
+              ...(curShift.googleEventIds || {}),
+            },
+            googleCalSynced: false,
+          };
+        }
+      }
       return {
         finalStore: {
           ...mergedStore,
           events: reconciledEvents,
+          shifts: reconciledShifts,
         },
         hasInFlightLocalEdit,
       };
@@ -2230,24 +2288,31 @@ export const App: React.FC = () => {
 
         // 夫婦クラウド（GitHub）が有効なら、Gemini・Googleカレンダー・Googleタスクから取り込んだデータも即同期
         if (syncConfig.enabled && syncConfig.githubToken) {
-          try {
-            const { mergedStore } = await syncWithGitHub(
-              workingStore,
-              syncConfig,
-              sessionPassword
-            );
-            workingStore = mergeCalendarStores(latestStoreRef.current, mergedStore);
-            setStore(workingStore);
-            if (workingStore.metadata?.googleCalendarSyncConfig) {
-              const mergedGcalCfg = loadGoogleCalendarSyncConfig(
-                workingStore.metadata.googleCalendarSyncConfig
+          if (cloudSyncInFlightRef.current) {
+            cloudSyncPendingRef.current = true;
+          } else {
+            cloudSyncInFlightRef.current = true;
+            try {
+              const { mergedStore } = await syncWithGitHub(
+                workingStore,
+                syncConfig,
+                sessionPassword
               );
-              setGcalSyncConfig(mergedGcalCfg);
-              saveGoogleCalendarSyncConfig(mergedGcalCfg);
+              workingStore = mergeCalendarStores(latestStoreRef.current, mergedStore);
+              setStore(workingStore);
+              if (workingStore.metadata?.googleCalendarSyncConfig) {
+                const mergedGcalCfg = loadGoogleCalendarSyncConfig(
+                  workingStore.metadata.googleCalendarSyncConfig
+                );
+                setGcalSyncConfig(mergedGcalCfg);
+                saveGoogleCalendarSyncConfig(mergedGcalCfg);
+              }
+              await saveLocalStore(workingStore, sessionPassword || undefined);
+            } catch {
+              // ignore github error if gcal succeeded
+            } finally {
+              cloudSyncInFlightRef.current = false;
             }
-            await saveLocalStore(workingStore, sessionPassword || undefined);
-          } catch {
-            // ignore github error if gcal succeeded
           }
         }
 
@@ -2285,8 +2350,14 @@ export const App: React.FC = () => {
 
   const handleTriggerCloudSync = useCallback(
     async (configOverride?: CloudSyncConfig, passwordOverride?: string) => {
+      if (cloudSyncInFlightRef.current && !configOverride) {
+        cloudSyncPendingRef.current = true;
+        showToast('🔄 クラウド同期を実行中です。完了後に自動で最新化します');
+        return;
+      }
       const cfg = configOverride || syncConfig;
       const pass = passwordOverride || sessionPassword;
+      cloudSyncInFlightRef.current = true;
       beginSync();
       try {
         let workingStore = latestStoreRef.current;
@@ -2322,6 +2393,16 @@ export const App: React.FC = () => {
               gcalSyncPendingRef.current = true;
             }
             workingStore = reconciled;
+            // GitHub同期が失敗してもGoogle同期結果と新規IDが失われないよう先にローカル反映
+            setStore(workingStore);
+            if (workingStore.metadata?.googleCalendarSyncConfig) {
+              const mergedGcalCfg = loadGoogleCalendarSyncConfig(
+                workingStore.metadata.googleCalendarSyncConfig
+              );
+              setGcalSyncConfig(mergedGcalCfg);
+              saveGoogleCalendarSyncConfig(mergedGcalCfg);
+            }
+            await saveLocalStore(workingStore, pass || undefined);
             if (
               gcalRes.importedCount > 0 ||
               gcalRes.updatedCount > 0 ||
@@ -2357,10 +2438,15 @@ export const App: React.FC = () => {
         showToast(err instanceof Error ? err.message : '同期エラーが発生しました');
         throw err;
       } finally {
+        cloudSyncInFlightRef.current = false;
         endSync();
         if (gcalSyncPendingRef.current && !gcalSyncInFlightRef.current) {
           gcalSyncPendingRef.current = false;
           void runSerializedGoogleSync();
+        }
+        if (cloudSyncPendingRef.current) {
+          cloudSyncPendingRef.current = false;
+          void runSerializedCloudSync();
         }
       }
     },
@@ -2370,6 +2456,7 @@ export const App: React.FC = () => {
       endSync,
       gcalSyncConfig,
       reconcileInFlightLocalEdits,
+      runSerializedCloudSync,
       runSerializedGoogleSync,
       sessionPassword,
       setStore,
@@ -2592,8 +2679,6 @@ export const App: React.FC = () => {
             onUpdateShiftDetailsOnSelectedDate={(targetPartner, patch) => {
               const curDate = selectedDateRef.current;
               handleUpdateShiftDetails(curDate, targetPartner, patch);
-              const [, m, d] = curDate.split('-').map(Number);
-              showToast(`✨ ${m}/${d} のシフト詳細（バイト・残業）を更新しました`);
             }}
             currentShiftOnSelectedDate={currentShiftOnSelectedDate}
             onToggleSupportBadgeOnSelectedDate={(badge) =>

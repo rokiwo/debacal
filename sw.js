@@ -9,11 +9,24 @@ self.addEventListener('activate', (event) => {
 
 self.addEventListener('fetch', (event) => {
   if (event.request.method !== 'GET') return;
+  const reqUrl = new URL(event.request.url);
+  // クロスオリジン（GitHub API / GAS等）はSWで横取りしない
+  if (reqUrl.origin !== self.location.origin) return;
   if (event.request.mode === 'navigate') {
-    event.respondWith(fetch(event.request, { cache: 'no-cache' }));
+    event.respondWith(
+      fetch(event.request, { cache: 'no-cache' }).catch(
+        () =>
+          new Response('オフラインです。通信環境を確認して再読み込みしてください。', {
+            status: 503,
+            headers: { 'Content-Type': 'text/plain; charset=utf-8' },
+          })
+      )
+    );
     return;
   }
-  event.respondWith(fetch(event.request));
+  event.respondWith(
+    fetch(event.request).catch(() => new Response('', { status: 503 }))
+  );
 });
 
 // 🔔 Web Push 受信ハンドラ（Android Chrome / iPhone PWA 両対応）

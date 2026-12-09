@@ -182,12 +182,23 @@ export async function subscribeDevicePush(
     return null;
   }
 
+  const desiredKeyBytes = urlBase64ToUint8Array(cleanKey);
   let sub = await reg.pushManager.getSubscription();
+  if (sub && sub.options?.applicationServerKey) {
+    const existingKeyBytes = new Uint8Array(sub.options.applicationServerKey);
+    const sameKey =
+      existingKeyBytes.length === desiredKeyBytes.length &&
+      existingKeyBytes.every((b, idx) => b === desiredKeyBytes[idx]);
+    if (!sameKey) {
+      await withTimeout(sub.unsubscribe(), 3000, 'unsubscribe timeout').catch(() => {});
+      sub = null;
+    }
+  }
   if (!sub) {
     sub = await withTimeout(
       reg.pushManager.subscribe({
         userVisibleOnly: true,
-        applicationServerKey: urlBase64ToUint8Array(cleanKey) as unknown as BufferSource,
+        applicationServerKey: desiredKeyBytes as unknown as BufferSource,
       }),
       5000,
       'プッシュ購読の登録がタイムアウトしました。VAPID公開鍵が正しいかご確認ください。'
@@ -305,7 +316,7 @@ export async function notifyPartnerViaPush(params: {
         payload: {
           title: params.title,
           body: params.body,
-          tag: `debacal-${params.kind}`,
+          tag: `debacal-${params.kind}-${Date.now()}`,
           url: './',
         },
       }),

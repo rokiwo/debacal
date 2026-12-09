@@ -361,6 +361,7 @@ export const TaskManagerModal: React.FC<TaskManagerModalProps> = ({
     const updatedList: ScheduleEvent[] = targets.map((t) => ({
       ...t,
       date: carryTargetDate,
+      ...(t.isShoppingItem ? { shoppingHasDate: true } : {}),
       endDate: undefined,
       privateFor: t.isShoppingItem ? undefined : activePartner,
       updatedAt: nowIso,
@@ -439,12 +440,14 @@ export const TaskManagerModal: React.FC<TaskManagerModalProps> = ({
               onChange={(e) => setEditDate(e.target.value)}
               className="px-2 py-1 rounded-lg border border-stone-200 bg-white font-bold text-[11px]"
             />
-            <input
-              type="time"
-              value={editTime}
-              onChange={(e) => setEditTime(e.target.value)}
-              className="px-2 py-1 rounded-lg border border-stone-200 bg-white font-bold text-[11px]"
-            />
+            {!t.isShoppingItem && (
+              <input
+                type="time"
+                value={editTime}
+                onChange={(e) => setEditTime(e.target.value)}
+                className="px-2 py-1 rounded-lg border border-stone-200 bg-white font-bold text-[11px]"
+              />
+            )}
             <input
               type="text"
               value={editMemo}
@@ -674,11 +677,12 @@ export const TaskManagerModal: React.FC<TaskManagerModalProps> = ({
             <button
               type="button"
               onClick={() => {
+                setActiveTab('calendar');
                 setDayCardMinimized(false);
                 setTimeout(() => {
                   const inputEl = document.getElementById('quick-task-title-input');
                   if (inputEl) inputEl.focus();
-                }, 0);
+                }, 50);
               }}
               className="px-2.5 py-1.5 rounded-xl pc-accent-grad text-white text-xs font-black flex items-center gap-0.5 whitespace-nowrap shadow-sm hover:opacity-95 active:scale-95 transition-all"
             >
@@ -972,7 +976,10 @@ export const TaskManagerModal: React.FC<TaskManagerModalProps> = ({
                     onClick={moveAllOverdueToSelectedDate}
                     className="px-2.5 py-1 rounded-lg bg-amber-500 hover:bg-amber-600 text-white font-black text-[10px] whitespace-nowrap shadow-2xs active:scale-95"
                   >
-                    {formatJapaneseDateWithDow(selectedTaskDate)}へまとめて繰越
+                    {formatJapaneseDateWithDow(
+                      selectedTaskDate >= todayStr ? selectedTaskDate : todayStr
+                    )}
+                    へまとめて繰越
                   </button>
                 </div>
               )}
@@ -1183,7 +1190,7 @@ export const TaskManagerModal: React.FC<TaskManagerModalProps> = ({
                       : 'bg-white border border-stone-200 text-stone-600'
                   }`}
                 >
-                  未完了のみ ({allTasks.filter((t) => !t.isCompleted).length})
+                  未完了のみ ({filteredTasks.filter((t) => !t.isCompleted).length})
                 </button>
                 <button
                   type="button"

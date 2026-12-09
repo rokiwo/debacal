@@ -1,4 +1,4 @@
-import React, { useMemo, useRef, useState } from 'react';
+import React, { useEffect, useMemo, useRef, useState } from 'react';
 import {
   CheckSquare,
   Square,
@@ -206,6 +206,17 @@ export const ShoppingListModal: React.FC<ShoppingListModalProps> = ({
     setInputDate('');
   };
 
+  useEffect(() => {
+    return () => {
+      try {
+        recognitionRef.current?.abort?.();
+        recognitionRef.current?.stop?.();
+      } catch {
+        // ignore
+      }
+    };
+  }, []);
+
   const handleToggleVoiceInput = () => {
     if (isListening) {
       try {
@@ -235,11 +246,13 @@ export const ShoppingListModal: React.FC<ShoppingListModalProps> = ({
     recognition.onresult = (event: any) => {
       const transcript = event?.results?.[0]?.[0]?.transcript || '';
       if (transcript.trim()) {
-        // 「牛乳と卵とパン」のような発話も読点に変換して一括追加しやすくする
-        const normalized = transcript
-          .trim()
-          .replace(/\s+/g, '、')
-          .replace(/(.{1,12}?)と(.{1,12})/g, '$1、$2');
+        // 「牛乳と卵とパン」のような3品以上の発話もすべて読点に変換して一括追加しやすくする
+        let normalized = transcript.trim().replace(/\s+/g, '、');
+        let prev = '';
+        while (prev !== normalized) {
+          prev = normalized;
+          normalized = normalized.replace(/([^、\s])と([^、\s])/g, '$1、$2');
+        }
         handleAddItemsFromText(normalized);
       }
     };

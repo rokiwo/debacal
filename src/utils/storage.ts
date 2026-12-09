@@ -130,10 +130,11 @@ function openIdb(): Promise<IDBDatabase> {
 }
 
 async function idbGet<T>(key: string): Promise<T | null> {
+  let db: IDBDatabase | null = null;
   try {
-    const db = await openIdb();
+    db = await openIdb();
     return await new Promise<T | null>((resolve, reject) => {
-      const tx = db.transaction(STORE_NAME, 'readonly');
+      const tx = db!.transaction(STORE_NAME, 'readonly');
       const store = tx.objectStore(STORE_NAME);
       const req = store.get(key);
       req.onsuccess = () => resolve((req.result as T) ?? null);
@@ -141,14 +142,21 @@ async function idbGet<T>(key: string): Promise<T | null> {
     });
   } catch {
     return null;
+  } finally {
+    try {
+      db?.close();
+    } catch {
+      // ignore
+    }
   }
 }
 
 async function idbSet<T>(key: string, val: T): Promise<void> {
+  let db: IDBDatabase | null = null;
   try {
-    const db = await openIdb();
+    db = await openIdb();
     await new Promise<void>((resolve, reject) => {
-      const tx = db.transaction(STORE_NAME, 'readwrite');
+      const tx = db!.transaction(STORE_NAME, 'readwrite');
       const store = tx.objectStore(STORE_NAME);
       store.put(val, key);
       tx.oncomplete = () => resolve();
@@ -156,7 +164,17 @@ async function idbSet<T>(key: string, val: T): Promise<void> {
     });
   } catch {
     // IndexedDBが使えない環境ではlocalStorageでカバー
+  } finally {
+    try {
+      db?.close();
+    } catch {
+      // ignore
+    }
   }
+}
+
+function hasWelcomePhotos(cfg?: WelcomeImageConfig | null): boolean {
+  return Boolean(cfg && (cfg.dataUrl || (Array.isArray(cfg.photos) && cfg.photos.length > 0)));
 }
 
 // 📸 お気に入り写真・ウェルカム画像の専用永続化（クラウド同期や容量制限で絶対に消えない独立保存領域）
@@ -171,14 +189,14 @@ export async function saveDedicatedWelcomePhoto(config: WelcomeImageConfig): Pro
 
 export async function loadDedicatedWelcomePhoto(): Promise<WelcomeImageConfig | null> {
   const fromIdb = await idbGet<WelcomeImageConfig>(LS_WELCOME_PHOTO_KEY);
-  if (fromIdb && fromIdb.dataUrl) {
+  if (hasWelcomePhotos(fromIdb)) {
     return fromIdb;
   }
   try {
     const raw = localStorage.getItem(LS_WELCOME_PHOTO_KEY);
     if (raw) {
       const parsed = JSON.parse(raw) as WelcomeImageConfig;
-      if (parsed && parsed.dataUrl) return parsed;
+      if (hasWelcomePhotos(parsed)) return parsed;
     }
   } catch {}
   return fromIdb || null;
@@ -240,16 +258,29 @@ export function mergeCalendarStores(
 
     if (primary.deletedAt) {
       if (!secondary.deletedAt) {
+        // Google側で既に削除・解放済みの場合は古いGoogle IDを復活させない
+        const keepCalFromSecondary = !primary.googleCalSynced;
+        const keepTaskFromSecondary = !primary.googleTaskSynced;
         const mergedDelGEventIds =
-          primary.googleEventIds || secondary.googleEventIds
-            ? { ...(secondary.googleEventIds || {}), ...(primary.googleEventIds || {}) }
+          primary.googleEventIds || (keepCalFromSecondary && secondary.googleEventIds)
+            ? {
+                ...(keepCalFromSecondary ? secondary.googleEventIds || {} : {}),
+                ...(primary.googleEventIds || {}),
+              }
             : undefined;
         mergedEvents[id] = {
           ...primary,
-          googleEventId: primary.googleEventId || secondary.googleEventId,
-          googleEventIds: mergedDelGEventIds,
-          googleTaskId: primary.googleTaskId || secondary.googleTaskId,
-          googleTaskListId: primary.googleTaskListId || secondary.googleTaskListId,
+          googleEventId:
+            primary.googleEventId || (keepCalFromSecondary ? secondary.googleEventId : undefined),
+          googleEventIds:
+            mergedDelGEventIds && Object.keys(mergedDelGEventIds).length > 0
+              ? mergedDelGEventIds
+              : undefined,
+          googleTaskId:
+            primary.googleTaskId || (keepTaskFromSecondary ? secondary.googleTaskId : undefined),
+          googleTaskListId:
+            primary.googleTaskListId ||
+            (keepTaskFromSecondary ? secondary.googleTaskListId : undefined),
         };
       } else {
         mergedEvents[id] = primary;
@@ -257,21 +288,38 @@ export function mergeCalendarStores(
       continue;
     }
 
+    const primaryClearedCalIds =
+      primary.googleCalSynced === true &&
+      !primary.googleEventId &&
+      (!primary.googleEventIds || Object.keys(primary.googleEventIds).length === 0);
+    const primaryClearedTaskIds =
+      primary.googleTaskSynced === true && !primary.googleTaskId;
+
     const mergedGEventIds =
-      primary.googleEventIds || secondary.googleEventIds
-        ? { ...(secondary.googleEventIds || {}), ...(primary.googleEventIds || {}) }
+      primary.googleEventIds || (!primaryClearedCalIds && secondary.googleEventIds)
+        ? {
+            ...(!primaryClearedCalIds ? secondary.googleEventIds || {} : {}),
+            ...(primary.googleEventIds || {}),
+          }
         : undefined;
 
     mergedEvents[id] = {
       ...primary,
-      googleEventId: primary.googleEventId || secondary.googleEventId,
-      googleEventIds: mergedGEventIds,
+      googleEventId:
+        primary.googleEventId || (!primaryClearedCalIds ? secondary.googleEventId : undefined),
+      googleEventIds:
+        mergedGEventIds && Object.keys(mergedGEventIds).length > 0
+          ? mergedGEventIds
+          : undefined,
       googleCalSynced:
         primary.googleCalSynced === false
           ? false
           : Boolean(primary.googleCalSynced || secondary.googleCalSynced),
-      googleTaskId: primary.googleTaskId || secondary.googleTaskId,
-      googleTaskListId: primary.googleTaskListId || secondary.googleTaskListId,
+      googleTaskId:
+        primary.googleTaskId || (!primaryClearedTaskIds ? secondary.googleTaskId : undefined),
+      googleTaskListId:
+        primary.googleTaskListId ||
+        (!primaryClearedTaskIds ? secondary.googleTaskListId : undefined),
       googleTaskSynced:
         primary.googleTaskSynced === false
           ? false
@@ -587,9 +635,13 @@ export function loadSyncConfig(): CloudSyncConfig {
       const parsed = JSON.parse(raw) as CloudSyncConfig;
       const token = parsed.githubToken?.trim() || defaults.token;
       const gistId = parsed.gistId?.trim() || defaults.gistId;
+      const userEnabled = parsed.enabled ?? true;
       return {
         ...parsed,
-        enabled: isKeywordAuthenticated && Boolean(token && (parsed.mode === 'repo' ? parsed.repoOwner : gistId)),
+        enabled:
+          userEnabled &&
+          isKeywordAuthenticated &&
+          Boolean(token && (parsed.mode === 'repo' ? parsed.repoOwner : gistId)),
         githubToken: token,
         gistId,
         autoSync: parsed.autoSync ?? true,
@@ -827,7 +879,14 @@ export async function syncWithGitHub(
       throw new Error(`リポジトリデータ取得エラー (${getRes.status})`);
     }
 
-    const encrypted = await encryptCalendarStore(mergedStore, effectivePass);
+    const storeForRepo: CalendarDataStore = {
+      ...mergedStore,
+      metadata: {
+        ...mergedStore.metadata,
+        welcomeImageConfig: undefined,
+      },
+    };
+    const encrypted = await encryptCalendarStore(storeForRepo, effectivePass);
     const contentB64 = utf8ToBase64(JSON.stringify(encrypted, null, 2));
 
     const putRes = await fetch(apiUrl, {
@@ -962,15 +1021,18 @@ export async function saveLocalBackupSnapshot(
   };
 
   const combined = [snap, ...existing];
-  // 各日付（ローカル YYYY-MM-DD）ごとにその日の最後に保存された1件を確実に残す（1日に何度同期しても前日・前々日が押し出されない）
-  const latestByDay = new Map<string, LocalBackupSnapshot>();
+  // 各日付（ローカル YYYY-MM-DD）ごとにその日の最新1件を残しつつ、削除前/復元前/手動の保護スナップショットは同日上書きから守る
+  const isProtectedBackup = (item: LocalBackupSnapshot) =>
+    /前|手動|強制/.test(item.reason || '');
+  const latestByBucket = new Map<string, LocalBackupSnapshot>();
   for (const item of combined) {
     const dk = toLocalDateKey(item.createdAt);
-    if (!latestByDay.has(dk)) {
-      latestByDay.set(dk, item);
+    const bucketKey = isProtectedBackup(item) ? `${dk}__protected` : dk;
+    if (!latestByBucket.has(bucketKey)) {
+      latestByBucket.set(bucketKey, item);
     }
   }
-  const dedupedDaily = Array.from(latestByDay.values()).sort(
+  const dedupedDaily = Array.from(latestByBucket.values()).sort(
     (a, b) => (Date.parse(b.createdAt) || 0) - (Date.parse(a.createdAt) || 0)
   );
   let trimmed = dedupedDaily;
@@ -1136,10 +1198,9 @@ export function buildRestoredStoreFromBackup(
       ? currentStore.categories
       : backupStore.categories;
 
-  const preservedWelcome =
-    currentStore.metadata?.welcomeImageConfig?.dataUrl
-      ? currentStore.metadata.welcomeImageConfig
-      : backupStore.metadata?.welcomeImageConfig || currentStore.metadata?.welcomeImageConfig;
+  const preservedWelcome = hasWelcomePhotos(currentStore.metadata?.welcomeImageConfig)
+    ? currentStore.metadata.welcomeImageConfig
+    : backupStore.metadata?.welcomeImageConfig || currentStore.metadata?.welcomeImageConfig;
 
   return {
     ...currentStore,
@@ -1226,7 +1287,13 @@ export async function loadCloudBackupRevision(
   }
   let rawContent: string = fileObj.content || '';
   if (fileObj.truncated && fileObj.raw_url) {
-    const rawRes = await fetch(fileObj.raw_url, { cache: 'no-store' });
+    let rawRes = await fetch(fileObj.raw_url, { cache: 'no-store' });
+    if (!rawRes.ok && effectiveToken) {
+      rawRes = await fetch(fileObj.raw_url, {
+        headers: { Authorization: `Bearer ${effectiveToken}` },
+        cache: 'no-store',
+      });
+    }
     if (!rawRes.ok) {
       throw new Error(`大容量クラウド履歴データの取得に失敗しました (${rawRes.status})`);
     }

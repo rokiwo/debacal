@@ -55,13 +55,11 @@ export const PartnerEventsModal: React.FC<PartnerEventsModalProps> = ({
     return map;
   }, [store.stamps]);
 
-  // 今日の日付文字列
-  const todayStr = useMemo(() => {
-    const now = new Date();
-    return `${now.getFullYear()}-${String(now.getMonth() + 1).padStart(2, '0')}-${String(
-      now.getDate()
-    ).padStart(2, '0')}`;
-  }, []);
+  // 今日の日付文字列（日付跨ぎでも常に最新）
+  const nowDate = new Date();
+  const todayStr = `${nowDate.getFullYear()}-${String(nowDate.getMonth() + 1).padStart(2, '0')}-${String(
+    nowDate.getDate()
+  ).padStart(2, '0')}`;
 
   // 相手（otherPartner）が作成・更新した予定
   const partnerEvents = useMemo(() => {
@@ -83,14 +81,19 @@ export const PartnerEventsModal: React.FC<PartnerEventsModalProps> = ({
       }
     }
 
-    // 新着優先、その次は日付順（今日以降優先、過去は後）
+    // 新着優先、その次は今日以降の予定を日付昇順、過去予定は日付降順
     return list.sort((a, b) => {
       if (a.isNew !== b.isNew) return a.isNew ? -1 : 1;
-      return a.event.date.localeCompare(b.event.date);
+      const aPast = a.event.date < todayStr;
+      const bPast = b.event.date < todayStr;
+      if (aPast !== bPast) return aPast ? 1 : -1;
+      return aPast
+        ? b.event.date.localeCompare(a.event.date)
+        : a.event.date.localeCompare(b.event.date);
     });
-  }, [myLastSeenMs, otherPartnerId, store.events]);
+  }, [activePartner, myLastSeenMs, otherPartnerId, store.events, todayStr]);
 
-  // 相手のシフト登録・変更
+  // 相手のシフト登録・変更（自分が代理入力したシフトは「相手からの新着」に含めない）
   const partnerShifts = useMemo(() => {
     const list: Array<{
       shift: ShiftEntry;
@@ -101,7 +104,7 @@ export const PartnerEventsModal: React.FC<PartnerEventsModalProps> = ({
     for (const s of Object.values(store.shifts || {})) {
       if (!s || s.deletedAt || s.partnerId !== otherPartnerId) continue;
       const updatedMs = Date.parse(s.updatedAt || s.createdAt) || 0;
-      const isNew = updatedMs > myLastSeenMs;
+      const isNew = s.createdBy === otherPartnerId && updatedMs > myLastSeenMs;
       // 直近前後30日程度、または新着のもの
       if (isNew || s.date >= todayStr) {
         list.push({ shift: s, isNew, updatedMs });
@@ -162,8 +165,14 @@ export const PartnerEventsModal: React.FC<PartnerEventsModalProps> = ({
   };
 
   return (
-    <div className="fixed inset-0 z-50 flex items-center justify-center p-3 bg-black/60 backdrop-blur-xs animate-fade-in">
-      <div className="bg-white rounded-3xl shadow-2xl max-w-lg w-full max-h-[90vh] flex flex-col overflow-hidden border-2 border-[#FFE5EC]">
+    <div
+      className="fixed inset-0 z-50 flex items-center justify-center p-3 bg-black/60 backdrop-blur-xs animate-fade-in"
+      onClick={onClose}
+    >
+      <div
+        onClick={(e) => e.stopPropagation()}
+        className="bg-white rounded-3xl shadow-2xl max-w-lg w-full max-h-[90vh] flex flex-col overflow-hidden border-2 border-[#FFE5EC]"
+      >
         {/* ヘッダーエリア */}
         <div className="bg-gradient-to-r from-[#FFF0F5] to-[#F3EAFF] p-4 sm:p-5 border-b border-[#FFE5EC] shrink-0">
           <div className="flex items-center justify-between">

@@ -45,8 +45,8 @@ export const PushNotificationSettingsCard: React.FC<PushNotificationSettingsCard
   const [vapidDraft, setVapidDraft] = useState(config.vapidPublicKey || '');
 
   useEffect(() => {
-    if (config.relayUrl) setRelayUrlDraft(config.relayUrl);
-    if (config.vapidPublicKey) setVapidDraft(config.vapidPublicKey);
+    setRelayUrlDraft(config.relayUrl || '');
+    setVapidDraft(config.vapidPublicKey || '');
   }, [config.relayUrl, config.vapidPublicKey]);
 
   const commitMyPrefs = (patch: Partial<PartnerPushPrefs>) => {
@@ -117,6 +117,9 @@ export const PushNotificationSettingsCard: React.FC<PushNotificationSettingsCard
       let sub = myPrefs.subscription || null;
       if (myPrefs.enabled && vapidDraft.trim()) {
         sub = await subscribeDevicePush(vapidDraft.trim());
+      } else if (!vapidDraft.trim() && sub) {
+        await unsubscribeDevicePush();
+        sub = null;
       }
       onUpdatePushConfig({
         ...config,

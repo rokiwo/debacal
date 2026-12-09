@@ -305,6 +305,17 @@ export const SearchModal: React.FC<SearchModalProps> = ({
               );
             })
           )}
+          {(scope === 'all'
+            ? counts.all
+            : scope === 'event'
+            ? counts.event
+            : scope === 'task'
+            ? counts.task
+            : counts.shopping) > 80 && (
+            <div className="text-center text-[11px] font-bold text-stone-400 py-2">
+              ※ 上位80件のみ表示しています。キーワードを追加すると絞り込めます。
+            </div>
+          )}
         </div>
       </div>
     </div>

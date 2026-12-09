@@ -71,6 +71,8 @@ export const ShiftStampManagerModal: React.FC<ShiftStampManagerModalProps> = ({
   const otherPartnerId: PartnerId = targetPartner === 'partnerA' ? 'partnerB' : 'partnerA';
   const otherPartnerStamps = getPartnerShiftStamps(stamps, otherPartnerId);
 
+  const nonShiftStamps = stamps.filter((s) => s.type !== 'shift');
+
   const commitPartnerStamps = (nextForTarget: StampPreset[]) => {
     const normalizedTarget = nextForTarget.map((s, idx) => ({
       ...s,
@@ -82,11 +84,12 @@ export const ShiftStampManagerModal: React.FC<ShiftStampManagerModalProps> = ({
       partnerId: otherPartnerId,
       order: idx + 1,
     }));
-    onUpdateStamps(
-      targetPartner === 'partnerA'
+    onUpdateStamps([
+      ...(targetPartner === 'partnerA'
         ? [...normalizedTarget, ...normalizedOther]
-        : [...normalizedOther, ...normalizedTarget]
-    );
+        : [...normalizedOther, ...normalizedTarget]),
+      ...nonShiftStamps,
+    ]);
   };
 
   // どのシフトカードを展開編集しているか（nullなら新規追加または閉じた状態）
@@ -128,8 +131,11 @@ export const ShiftStampManagerModal: React.FC<ShiftStampManagerModalProps> = ({
     setNewLabel('');
   };
 
-  // ワンタップテンプレートから即追加
+  // ワンタップテンプレートから即追加（同名重複を防止）
   const handleAddFromTemplate = (tpl: (typeof QUICK_SHIFT_TEMPLATES)[number]) => {
+    if (shiftStamps.some((s) => s.label.trim() === tpl.label.trim())) {
+      return;
+    }
     const pal = PASTEL_COLOR_PALETTE[tpl.paletteIndex] || PASTEL_COLOR_PALETTE[0];
     const created: StampPreset = {
       id: `shift_${targetPartner}_${Date.now()}_${Math.random().toString(36).slice(2, 6)}`,
@@ -256,12 +262,19 @@ export const ShiftStampManagerModal: React.FC<ShiftStampManagerModalProps> = ({
               <button
                 type="button"
                 onClick={() => {
-                  commitPartnerStamps(SAYA_DEFAULT_STAMPS);
+                  if (
+                    shiftStamps.length === 0 ||
+                    window.confirm(
+                      `${partnerBName}の現在の勤務リスト（${shiftStamps.length}種）を初期12種テンプレートで上書きしますか？`
+                    )
+                  ) {
+                    commitPartnerStamps(SAYA_DEFAULT_STAMPS);
+                  }
                 }}
                 className="px-2.5 py-1 rounded-xl bg-[#F3EAFF] hover:bg-[#B388EB] text-[#59318F] hover:text-white font-extrabold text-[11px] transition-colors border border-purple-200 shadow-2xs"
                 title="夜勤・夜L・明け・早出・準遅・日勤・遅出・研外・研内・合説・休み・有休をセット"
               >
-                ✨ さやの10種勤務テンプレを一括反映
+                ✨ さやの12種勤務テンプレを一括反映
               </button>
             ) : (
               <button

@@ -112,8 +112,10 @@ function computeTimedEndParts(
   const sm = Number.isFinite(smRaw) ? smRaw : 0;
   if (!endTime) {
     const rolled = new Date(y, m - 1, d, sh, sm + defaultDurationMin);
+    const rolledDateStr = getLocalTodayStr(rolled);
     return {
-      endDateStr: explicitEndDate || getLocalTodayStr(rolled),
+      endDateStr:
+        explicitEndDate && explicitEndDate > dateStr ? explicitEndDate : rolledDateStr,
       eh: rolled.getHours(),
       em: rolled.getMinutes(),
     };
@@ -2070,11 +2072,17 @@ export async function syncWithGoogleCalendar(
     })
   );
 
+  const failedTargetLabels: string[] = [];
   for (const fetched of fetchedResults) {
     const { target, deletions, upserts, taskDeletions, taskUpserts, data, error } = fetched;
     if (error || !data) {
       if (target.key !== 'partnerA') {
         allTargetsSucceeded = false;
+        failedTargetLabels.push(
+          target.key === 'partnerB'
+            ? store.metadata?.partners?.partnerB?.name || 'partnerB'
+            : '共有'
+        );
         continue;
       }
       throw error || new Error('Googleカレンダー同期中にエラーが発生しました');
@@ -2108,7 +2116,8 @@ export async function syncWithGoogleCalendar(
         nextEvents[delItem.id] = {
           ...localDel,
           googleEventId: target.key === 'partnerA' ? undefined : localDel.googleEventId,
-          googleEventIds: nextGIds,
+          googleEventIds: Object.keys(nextGIds).length > 0 ? nextGIds : undefined,
+          googleCalSynced: Object.keys(nextGIds).length === 0 ? true : localDel.googleCalSynced,
           updatedAt: idBumpIso,
         };
       }
@@ -2327,7 +2336,7 @@ export async function syncWithGoogleCalendar(
                 ...evVal,
                 googleEventId: undefined,
                 googleEventIds: undefined,
-                googleCalSynced: false,
+                googleCalSynced: true,
                 deletedAt: nowIso,
                 updatedAt: nowIso,
               };
@@ -2337,9 +2346,16 @@ export async function syncWithGoogleCalendar(
         }
       }
 
-      // すでにペアカレが作成したシフト出力用イベント（futarical-shift-...等）はスキップ
-      if (rem.title && /^[🐻🐰🐱🐶🦊🐼🐨🦁🐥🐧🧑👩🤵👰].*?:/.test(rem.title)) {
-        continue;
+      // すでにペアカレが作成したシフト出力用イベント（🐻ゆうと: ... / 🐰さや: ... 等）のみスキップ
+      if (rem.title) {
+        const pAName = (store.metadata?.partners?.partnerA?.name || 'ゆうと').replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+        const pBName = (store.metadata?.partners?.partnerB?.name || 'さや').replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+        const exportedShiftPrefix = new RegExp(
+          `^[🐻🐰🐱🐶🦊🐼🐨🦁🐥🐧🧑👩🤵👰]\\s*(?:${pAName}|${pBName}|夫|妻)\\s*[:：]`
+        );
+        if (exportedShiftPrefix.test(rem.title)) {
+          continue;
+        }
       }
 
       // 対応するローカルイベントを検索
@@ -2539,7 +2555,7 @@ export async function syncWithGoogleCalendar(
             ...localDel,
             googleTaskId: undefined,
             googleTaskListId: undefined,
-            googleTaskSynced: false,
+            googleTaskSynced: true,
             updatedAt: idBumpIso,
           };
         }
@@ -2775,10 +2791,14 @@ export async function syncWithGoogleCalendar(
   if (totalUpdated > 0) parts.push(`${totalUpdated}件更新`);
 
   const syncLabel = anyTasksSupported ? 'Googleカレンダー＆Googleタスク' : 'Googleカレンダー';
+  const warnSuffix =
+    failedTargetLabels.length > 0
+      ? `（※${failedTargetLabels.join('・')}側は一時エラーで未完了）`
+      : '';
   const statusMessage =
     parts.length > 0
-      ? `📅 ${syncLabel}同期完了（${parts.join('・')}）✨`
-      : `📅 ${syncLabel}と双方向同期しました（最新の状態です✨）`;
+      ? `📅 ${syncLabel}同期完了（${parts.join('・')}）✨${warnSuffix}`
+      : `📅 ${syncLabel}と双方向同期しました（最新の状態です✨）${warnSuffix}`;
 
   return {
     nextStore,

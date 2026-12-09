@@ -1080,22 +1080,9 @@ export async function analyzeImageWithoutApiKey(
   }
 
   if (shiftByDay.size === 0) {
-    const defaultStamp = stamps.find((s) => s.id === 'shift_a_day' || s.id === 'shift_day') || stamps[0];
-    const offStamp = stamps.find((s) => s.id === 'shift_a_off' || s.id === 'shift_off' || s.isHoliday) || defaultStamp;
-    if (defaultStamp) {
-      for (let d = 1; d <= daysInMonth; d++) {
-        const dow = new Date(year, month - 1, d).getDay();
-        const chosen = dow === 0 || dow === 6 ? offStamp : defaultStamp;
-        const dateStr = `${year}-${String(month).padStart(2, '0')}-${String(d).padStart(2, '0')}`;
-        shiftByDay.set(d, {
-          date: dateStr,
-          rawShiftText: chosen.label,
-          matchedStampId: chosen.id,
-          startTime: chosen.startTime,
-          endTime: chosen.endTime,
-        });
-      }
-    }
+    throw new Error(
+      '画像からシフト表を読み取れませんでした。鮮明な勤務表スクリーンショットを選ぶか、下のプレビューから手動でタップ入力してください📷'
+    );
   }
 
   const finalShifts = Array.from(shiftByDay.entries())

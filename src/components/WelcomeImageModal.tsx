@@ -65,7 +65,7 @@ export const WelcomeImageModal: React.FC<WelcomeImageModalProps> = ({
     if (initialPhotos.length > 0) {
       setPhotoPool(initialPhotos);
       setPhotoIndex((prev) => (prev < initialPhotos.length ? prev : 0));
-    } else {
+    } else if (!isPreview) {
       loadDedicatedWelcomePhoto().then((saved) => {
         if (cancelled || !saved) return;
         const loadedList =
@@ -183,7 +183,9 @@ export const WelcomeImageModal: React.FC<WelcomeImageModalProps> = ({
     defaultColor: string
   ) => {
     const label = shift?.customLabel || stamp?.label || 'シフト未定';
-    const sub = Boolean(shift?.subCustomLabel || shift?.subStampId);
+    const subStamp = shift?.subStampId ? stampMap.get(shift.subStampId) : undefined;
+    const subLabel = shift?.subCustomLabel || subStamp?.shortLabel || subStamp?.label || (shift?.subStampId ? '夜バ' : '');
+    const sub = Boolean(subLabel);
     const isOwn = partnerId === activePartner;
     const ot = isOwn ? getShiftOvertimeMinutes(shift) : 0;
     const hw = isOwn ? getShiftHolidayWorkMinutes(shift) : 0;
@@ -200,7 +202,7 @@ export const WelcomeImageModal: React.FC<WelcomeImageModalProps> = ({
         <div className="font-extrabold text-xs sm:text-sm flex items-center gap-1 mt-0.5 truncate">
           <span>{stamp?.icon || ''}</span>
           <span>{label}</span>
-          {sub && <span className="text-[10px] px-1.5 py-0.2 rounded bg-amber-300 text-stone-900 font-black shadow-2xs">夜バ</span>}
+          {sub && <span className="text-[10px] px-1.5 py-0.2 rounded bg-amber-300 text-stone-900 font-black shadow-2xs">{subLabel}</span>}
           {hw > 0 && <span className="text-[10px] px-1 rounded bg-rose-500 text-white">休出{formatMinutesShort(hw)}</span>}
           {hw === 0 && ot > 0 && <span className="text-[10px] px-1 rounded bg-rose-500 text-white">+{formatMinutesShort(ot)}</span>}
         </div>

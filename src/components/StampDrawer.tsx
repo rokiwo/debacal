@@ -28,6 +28,7 @@ import {
   calculateMinutesBetween,
   formatMinutesShort,
   formatMinutesToJa,
+  getLocalTodayStr,
   getPartnerShiftStamps,
   getShiftHolidayWorkMinutes,
   getShiftOvertimeMinutes,
@@ -129,14 +130,20 @@ export const StampDrawer: React.FC<StampDrawerProps> = ({
   const [calcEnd, setCalcEnd] = useState('11:35');
   const [directMin, setDirectMin] = useState('');
 
+  const resolvedShiftEndTime =
+    currentShiftOnSelectedDate?.endTime ||
+    (currentShiftOnSelectedDate?.stampId
+      ? stamps.find((s) => s.id === currentShiftOnSelectedDate.stampId)?.endTime
+      : undefined);
+
   useEffect(() => {
     const curOt = getShiftOvertimeMinutes(currentShiftOnSelectedDate);
     setDirectMin(curOt > 0 ? String(curOt) : '');
-    const shiftEnd = currentShiftOnSelectedDate?.endTime || '17:00';
+    const shiftEnd = resolvedShiftEndTime || '17:00';
     const defaultStart = currentShiftOnSelectedDate?.overtimeStartTime || shiftEnd;
     setCalcStart(defaultStart);
     setCalcEnd(currentShiftOnSelectedDate?.overtimeEndTime || addMinutesToHHMM(defaultStart, 30));
-  }, [currentShiftOnSelectedDate, selectedDate]);
+  }, [currentShiftOnSelectedDate, resolvedShiftEndTime, selectedDate]);
 
   if (!isOpen) {
     return (
@@ -458,6 +465,8 @@ export const StampDrawer: React.FC<StampDrawerProps> = ({
                           type="button"
                           onClick={() => {
                             const nextMin = b.min === 0 ? 0 : curOtMin === b.min ? 0 : b.min;
+                            const isFutureDate = selectedDate > getLocalTodayStr();
+                            const isTent = nextMin > 0 && isFutureDate;
                             setDirectMin(nextMin > 0 ? String(nextMin) : '');
                             onUpdateShiftDetailsOnSelectedDate(currentShiftPartner, {
                               overtimeMinutes: nextMin,
@@ -465,8 +474,8 @@ export const StampDrawer: React.FC<StampDrawerProps> = ({
                               isHolidayWork: false,
                               holidayWorkMinutes: 0,
                               holidayWorkHours: 0,
-                              isTentativeOvertime: false,
-                              overtimeStatus: 'confirmed',
+                              isTentativeOvertime: isTent,
+                              overtimeStatus: isTent ? 'tentative' : 'confirmed',
                               isTentativeHolidayWork: false,
                               holidayWorkStatus: 'confirmed',
                             });
@@ -485,6 +494,8 @@ export const StampDrawer: React.FC<StampDrawerProps> = ({
                         type="button"
                         onClick={() => {
                           const nextHwMin = curHwMin === 240 ? 0 : 240;
+                          const isFutureDate = selectedDate > getLocalTodayStr();
+                          const isTentHw = nextHwMin > 0 && isFutureDate;
                           onUpdateShiftDetailsOnSelectedDate(currentShiftPartner, {
                             isHolidayWork: nextHwMin > 0,
                             holidayWorkMinutes: nextHwMin,
@@ -493,8 +504,8 @@ export const StampDrawer: React.FC<StampDrawerProps> = ({
                             overtimeHours: 0,
                             isTentativeOvertime: false,
                             overtimeStatus: 'confirmed',
-                            isTentativeHolidayWork: false,
-                            holidayWorkStatus: 'confirmed',
+                            isTentativeHolidayWork: isTentHw,
+                            holidayWorkStatus: isTentHw ? 'tentative' : 'confirmed',
                           });
                         }}
                         className={`px-2 py-1 rounded-lg font-extrabold border shrink-0 text-[10px] ${
@@ -513,7 +524,7 @@ export const StampDrawer: React.FC<StampDrawerProps> = ({
               {/* ⚡ インライン展開：開始・終了時刻から自動計算パネル（例: 11:00〜11:35 -> 35分） */}
               {showAutoCalc && (() => {
                 const diffMin = calculateMinutesBetween(calcStart, calcEnd);
-                const shiftEnd = currentShiftOnSelectedDate?.endTime;
+                const shiftEnd = resolvedShiftEndTime;
                 return (
                   <div className="bg-gradient-to-r from-rose-50 via-amber-50/50 to-rose-50 p-2 rounded-xl border border-rose-200 shadow-2xs space-y-1.5 animate-pop">
                     <div className="flex items-center justify-between">
@@ -563,6 +574,8 @@ export const StampDrawer: React.FC<StampDrawerProps> = ({
                       <button
                         type="button"
                         onClick={() => {
+                          const isFutureDate = selectedDate > getLocalTodayStr();
+                          const isTent = diffMin > 0 && isFutureDate;
                           onUpdateShiftDetailsOnSelectedDate(currentShiftPartner, {
                             overtimeMinutes: diffMin,
                             overtimeHours: Math.round((diffMin / 60) * 10) / 10,
@@ -571,8 +584,8 @@ export const StampDrawer: React.FC<StampDrawerProps> = ({
                             isHolidayWork: false,
                             holidayWorkMinutes: 0,
                             holidayWorkHours: 0,
-                            isTentativeOvertime: false,
-                            overtimeStatus: 'confirmed',
+                            isTentativeOvertime: isTent,
+                            overtimeStatus: isTent ? 'tentative' : 'confirmed',
                             isTentativeHolidayWork: false,
                             holidayWorkStatus: 'confirmed',
                           });
@@ -605,14 +618,16 @@ export const StampDrawer: React.FC<StampDrawerProps> = ({
                   onClick={() => {
                     const parsed = parseInt(directMin, 10);
                     const val = Number.isFinite(parsed) && parsed >= 0 ? parsed : 0;
+                    const isFutureDate = selectedDate > getLocalTodayStr();
+                    const isTent = val > 0 && isFutureDate;
                     onUpdateShiftDetailsOnSelectedDate(currentShiftPartner, {
                       overtimeMinutes: val,
                       overtimeHours: Math.round((val / 60) * 10) / 10,
                       isHolidayWork: false,
                       holidayWorkMinutes: 0,
                       holidayWorkHours: 0,
-                      isTentativeOvertime: false,
-                      overtimeStatus: 'confirmed',
+                      isTentativeOvertime: isTent,
+                      overtimeStatus: isTent ? 'tentative' : 'confirmed',
                       isTentativeHolidayWork: false,
                       holidayWorkStatus: 'confirmed',
                     });

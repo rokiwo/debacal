@@ -47,6 +47,7 @@ import {
   deleteLocalBackupSnapshot,
   fetchCloudBackupRevisions,
   getRecent3DaysLatestBackups,
+  getSavedSharedKeyword,
   loadCloudBackupRevision,
   loadLocalBackupSnapshots,
   saveLocalBackupSnapshot,
@@ -498,7 +499,10 @@ export const SettingsAndSyncModal: React.FC<SettingsAndSyncModalProps> = ({
     store.metadata.partners.partnerB.avatar,
   ]);
 
+  const welcomeDirtyRef = useRef(false);
+
   useEffect(() => {
+    if (welcomeDirtyRef.current) return;
     const wc = store.metadata.welcomeImageConfig;
     if (!wc) return;
     setWelcomeEnabled(wc.enabled);
@@ -564,17 +568,19 @@ export const SettingsAndSyncModal: React.FC<SettingsAndSyncModalProps> = ({
         text: '画像の読み込みに失敗しました。JPEG/PNG等の画像ファイルをお選びください',
       });
     } else {
+      welcomeDirtyRef.current = true;
       setWelcomePhotos((prev) => [...prev, ...results].slice(0, 20));
       setWelcomeEnabled(true);
       setStatusMsg({
         type: 'ok',
-        text: `📸 ${results.length}枚の写真を追加しました！「設定を保存して適用」を押すと反映されます✨`,
+        text: `📸 ${results.length}枚の写真を追加しました！「お気に入り写真設定を保存」を押すと反映されます✨`,
       });
     }
     e.target.value = '';
   };
 
   const handleSaveWelcomeConfig = () => {
+    welcomeDirtyRef.current = false;
     const newConfig: WelcomeImageConfig = {
       enabled: welcomeEnabled,
       dataUrl: welcomePhotos[0] || '',
@@ -1014,7 +1020,14 @@ export const SettingsAndSyncModal: React.FC<SettingsAndSyncModalProps> = ({
 
           {/* タブ1：超かんたん夫婦共有 ＆ データ削除 */}
           {activeTab === 'sync' && (() => {
-            const inviteUrl = 'https://rokiwo.github.io/futari-calendar/';
+            const baseAppUrl =
+              typeof window !== 'undefined' && window.location.origin.startsWith('http')
+                ? `${window.location.origin}${window.location.pathname}`
+                : 'https://rokiwo.github.io/futari-calendar/';
+            const activeKeyword = getSavedSharedKeyword();
+            const inviteUrl = activeKeyword
+              ? `${baseAppUrl}#key=${encodeURIComponent(activeKeyword)}`
+              : baseAppUrl;
             return (
             <div className="space-y-4">
               {/* 🔔 アプリ単体プッシュ通知設定（種類別ON/OFF・Android/iPhone PWA対応） */}
@@ -2080,6 +2093,13 @@ export const SettingsAndSyncModal: React.FC<SettingsAndSyncModalProps> = ({
                   <button
                     type="button"
                     onClick={async () => {
+                      if (
+                        !window.confirm(
+                          'キャッシュを破棄して最新版を再読込しますか？（※プッシュ通知ON中の場合、更新後に通知設定が開き直すことがあります）'
+                        )
+                      ) {
+                        return;
+                      }
                       try {
                         if ('serviceWorker' in navigator) {
                           const regs = await navigator.serviceWorker.getRegistrations();

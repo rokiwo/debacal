@@ -97,8 +97,8 @@ export const ShiftImageOcrModal: React.FC<ShiftImageOcrModalProps> = ({
     stamps.filter((s) => s.type === 'shift').length > 0
       ? stamps.filter((s) => s.type === 'shift')
       : DEFAULT_STAMP_PRESETS;
-  const shiftStamps =
-    partnerSpecificStamps.length > 0 ? partnerSpecificStamps : allShiftStamps;
+  // 対象パートナーにスタンプがある場合のみ使用（他パートナーのスタンプID誤混入を防止）
+  const shiftStamps = partnerSpecificStamps;
 
   const stampMap = new Map<string, StampPreset>();
   for (const s of DEFAULT_STAMP_PRESETS) stampMap.set(s.id, s);
@@ -174,15 +174,13 @@ export const ShiftImageOcrModal: React.FC<ShiftImageOcrModalProps> = ({
       if (!label) continue;
       const st =
         matchShiftStampByText(label, shiftStamps) ||
-        DEFAULT_STAMP_PRESETS.find((s) => s.label === label) ||
-        shiftStamps[0];
-      if (!st) continue;
+        shiftStamps.find((s) => s.label === label);
       items.push({
         date: `2026-11-${String(d).padStart(2, '0')}`,
         rawShiftText: label,
-        matchedStampId: st.id,
-        startTime: st.startTime,
-        endTime: st.endTime,
+        matchedStampId: st ? st.id : '',
+        startTime: st?.startTime,
+        endTime: st?.endTime,
       });
     }
     setOcrResult({
@@ -258,14 +256,18 @@ export const ShiftImageOcrModal: React.FC<ShiftImageOcrModalProps> = ({
     const nowIso = new Date().toISOString();
 
     const newShifts: ShiftEntry[] = ocrResult.shifts.map((item) => {
-      const st = stampMap.get(item.matchedStampId) || shiftStamps[0] || DEFAULT_STAMP_PRESETS[0];
+      const st =
+        (item.matchedStampId ? stampMap.get(item.matchedStampId) : undefined) ||
+        matchShiftStampByText(item.rawShiftText || '', shiftStamps);
+      const safeStamp = st && (st.partnerId || 'partnerA') === targetPartner ? st : undefined;
       return {
         id: `${item.date}_${targetPartner}`,
         date: item.date,
         partnerId: targetPartner,
-        stampId: st.id,
-        startTime: item.startTime || st.startTime,
-        endTime: item.endTime || st.endTime,
+        stampId: safeStamp ? safeStamp.id : '',
+        ...(!safeStamp && item.rawShiftText ? { customLabel: item.rawShiftText } : {}),
+        startTime: item.startTime || safeStamp?.startTime,
+        endTime: item.endTime || safeStamp?.endTime,
         createdBy: activePartner,
         createdAt: nowIso,
         updatedAt: nowIso,
@@ -444,13 +446,14 @@ export const ShiftImageOcrModal: React.FC<ShiftImageOcrModalProps> = ({
               <div className="flex items-center bg-stone-100 rounded-lg p-0.5 text-[10px] font-extrabold">
                 <button
                   type="button"
+                  disabled={analyzing}
                   onClick={() => {
                     setWeekStartsOnMonday(false);
                     if (selectedFile) {
                       runAnalysisForFile(selectedFile, targetYear, targetMonth, false);
                     }
                   }}
-                  className={`px-2 py-0.5 rounded-md ${
+                  className={`px-2 py-0.5 rounded-md disabled:opacity-50 ${
                     !weekStartsOnMonday ? 'bg-white text-stone-800 shadow-2xs' : 'text-stone-500'
                   }`}
                 >
@@ -458,13 +461,14 @@ export const ShiftImageOcrModal: React.FC<ShiftImageOcrModalProps> = ({
                 </button>
                 <button
                   type="button"
+                  disabled={analyzing}
                   onClick={() => {
                     setWeekStartsOnMonday(true);
                     if (selectedFile) {
                       runAnalysisForFile(selectedFile, targetYear, targetMonth, true);
                     }
                   }}
-                  className={`px-2 py-0.5 rounded-md ${
+                  className={`px-2 py-0.5 rounded-md disabled:opacity-50 ${
                     weekStartsOnMonday ? 'bg-white text-stone-800 shadow-2xs' : 'text-stone-500'
                   }`}
                 >

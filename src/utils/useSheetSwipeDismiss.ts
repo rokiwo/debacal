@@ -5,6 +5,7 @@ interface SwipeDismissResult {
   handleTouchStart: (e: React.TouchEvent) => void;
   handleTouchMove: (e: React.TouchEvent) => void;
   handleTouchEnd: () => void;
+  handleTouchCancel: () => void;
 }
 
 /**
@@ -17,6 +18,7 @@ export function useSheetSwipeDismiss(onClose: () => void): SwipeDismissResult {
   const startXRef = useRef<number | null>(null);
   const startTimeRef = useRef<number>(0);
   const draggingRef = useRef<boolean>(false);
+  const dragYRef = useRef<number>(0);
   const [dragY, setDragY] = useState(0);
   const [isDragging, setIsDragging] = useState(false);
 
@@ -26,6 +28,7 @@ export function useSheetSwipeDismiss(onClose: () => void): SwipeDismissResult {
     startXRef.current = e.touches[0].clientX;
     startTimeRef.current = Date.now();
     draggingRef.current = false;
+    dragYRef.current = 0;
   }, []);
 
   const handleTouchMove = useCallback((e: React.TouchEvent) => {
@@ -47,11 +50,18 @@ export function useSheetSwipeDismiss(onClose: () => void): SwipeDismissResult {
       }
     }
 
-    if (dy > 0) {
-      setDragY(Math.min(dy, 320));
-    } else {
-      setDragY(0);
-    }
+    const nextY = dy > 0 ? Math.min(dy, 320) : 0;
+    dragYRef.current = nextY;
+    setDragY(nextY);
+  }, []);
+
+  const handleTouchCancel = useCallback(() => {
+    draggingRef.current = false;
+    startYRef.current = null;
+    startXRef.current = null;
+    dragYRef.current = 0;
+    setIsDragging(false);
+    setDragY(0);
   }, []);
 
   const handleTouchEnd = useCallback(() => {
@@ -61,21 +71,21 @@ export function useSheetSwipeDismiss(onClose: () => void): SwipeDismissResult {
       return;
     }
 
+    const currentY = dragYRef.current;
     const elapsed = Math.max(1, Date.now() - startTimeRef.current);
-    const velocity = dragY / elapsed; // px / ms
+    const velocity = currentY / elapsed; // px / ms
 
     draggingRef.current = false;
     startYRef.current = null;
     startXRef.current = null;
+    dragYRef.current = 0;
     setIsDragging(false);
+    setDragY(0);
 
-    if (dragY >= 72 || (dragY >= 36 && velocity >= 0.45)) {
-      setDragY(0);
+    if (currentY >= 72 || (currentY >= 36 && velocity >= 0.45)) {
       onClose();
-    } else {
-      setDragY(0);
     }
-  }, [dragY, onClose]);
+  }, [onClose]);
 
   const sheetStyle: React.CSSProperties =
     dragY > 0 || isDragging
@@ -92,5 +102,6 @@ export function useSheetSwipeDismiss(onClose: () => void): SwipeDismissResult {
     handleTouchStart,
     handleTouchMove,
     handleTouchEnd,
+    handleTouchCancel,
   };
 }

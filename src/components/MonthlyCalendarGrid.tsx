@@ -219,9 +219,19 @@ export const MonthlyCalendarGrid: React.FC<MonthlyCalendarGridProps> = ({
       continue;
     }
 
-    const list = eventsByDate.get(ev.date) || [];
-    list.push(ev);
-    eventsByDate.set(ev.date, list);
+    const endDateStr = ev.endDate && ev.endDate >= ev.date ? ev.endDate : ev.date;
+    let cursor = ev.date;
+    let safety = 0;
+    while (cursor <= endDateStr && safety < 62) {
+      const list = eventsByDate.get(cursor) || [];
+      list.push(ev);
+      eventsByDate.set(cursor, list);
+      if (cursor === endDateStr) break;
+      const [cy, cm, cd] = cursor.split('-').map(Number);
+      const nextDt = new Date(cy, cm - 1, cd + 1);
+      cursor = `${nextDt.getFullYear()}-${String(nextDt.getMonth() + 1).padStart(2, '0')}-${String(nextDt.getDate()).padStart(2, '0')}`;
+      safety++;
+    }
   }
 
   for (const [, list] of eventsByDate) {
@@ -293,12 +303,14 @@ export const MonthlyCalendarGrid: React.FC<MonthlyCalendarGridProps> = ({
         : '';
 
     // スマホの小さなマス目（幅約24px）でも確実に2文字が綺麗に見えるよう抽出
-    const rawLabel = shift?.customLabel || stamp?.shortLabel || stamp?.label || '';
+    const rawLabel =
+      shift?.customLabel || stamp?.shortLabel || stamp?.label || (shift && !shift.deletedAt && shift.stampId ? 'シフト' : '');
     const twoCharLabel = rawLabel.slice(0, 2);
+    const hasShiftLabel = Boolean(twoCharLabel);
 
     return (
       <div
-        title={timeInfo ? `${stamp?.label || 'シフト'}: ${timeInfo}` : undefined}
+        title={timeInfo ? `${stamp?.label || shift?.customLabel || 'シフト'}: ${timeInfo}` : undefined}
         style={
           stamp
             ? { backgroundColor: stamp.color, color: stamp.textColor }
@@ -307,6 +319,8 @@ export const MonthlyCalendarGrid: React.FC<MonthlyCalendarGridProps> = ({
         className={`relative w-full min-w-0 max-w-full rounded sm:rounded-lg px-[1px] sm:px-0.5 py-[1px] sm:py-0.5 font-black flex flex-col items-center justify-start leading-none sm:leading-tight border pointer-events-none overflow-hidden ${
           stamp
             ? 'border-black/5'
+            : hasShiftLabel
+            ? 'bg-stone-200/90 text-stone-700 border-stone-300'
             : hasExtra
             ? 'bg-rose-50/90 text-rose-800 border-rose-200'
             : 'bg-stone-50/90 text-stone-300 border-dashed border-stone-200/80'
@@ -314,7 +328,7 @@ export const MonthlyCalendarGrid: React.FC<MonthlyCalendarGridProps> = ({
       >
         {/* 1段目：メインシフト行（スマホでも2文字が一切欠けずにくっきり表示） */}
         <div className="flex items-center justify-center w-full min-w-0 py-[0.5px]">
-          {stamp ? (
+          {hasShiftLabel ? (
             <span className="text-[8px] min-[380px]:text-[9px] sm:text-[10px] font-black tracking-[-0.06em] sm:tracking-normal truncate text-center leading-none select-none">
               {twoCharLabel}
             </span>

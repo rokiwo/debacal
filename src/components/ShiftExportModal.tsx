@@ -453,9 +453,11 @@ export const ShiftExportModal: React.FC<ShiftExportModalProps> = ({
           }
 
           if (badges.length === 1) {
-            // 1つの場合：中央に大きく配置（フォント16px, 高さ26px）
+            // 1つの場合：中央に大きく配置（フォント16px, 高さ26px・テキスト幅に応じて自動伸縮）
             const b = badges[0];
-            const badgeW = Math.max(b.width + 10, 68);
+            ctx.font = '900 15px "Hiragino Maru Gothic ProN", "Rounded Mplus 1c", sans-serif';
+            const measured = Math.ceil(ctx.measureText(b.text).width) + 14;
+            const badgeW = Math.min(cellWidth - 8, Math.max(b.width + 10, measured, 68));
             const badgeH = 26;
             const bx = x + cellWidth / 2 - badgeW / 2;
             const by = extraY - badgeH / 2;

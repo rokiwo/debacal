@@ -129,16 +129,16 @@ export function exportToIcs(
     }
   }
 
-  // 2. カレンダー予定データの出力（プライベート予定・個人タスクの漏洩防止）
+  // 2. カレンダー予定データの出力（プライベート予定・個人タスクの漏洩防止、日付なし・買い物項目は除外）
   for (const ev of Object.values(store.events)) {
-    if (ev.deletedAt) continue;
+    if (ev.deletedAt || !ev.date || ev.isShoppingItem) continue;
     const priv = getEffectivePrivateFor(ev);
     if (target === 'partnerA') {
       if (priv && priv !== 'partnerA') continue;
-      if (!priv && ev.categoryId !== 'partnerA' && ev.categoryId !== 'shared') continue;
+      if (!priv && ev.categoryId === 'partnerB') continue;
     } else if (target === 'partnerB') {
       if (priv && priv !== 'partnerB') continue;
-      if (!priv && ev.categoryId !== 'partnerB' && ev.categoryId !== 'shared') continue;
+      if (!priv && ev.categoryId === 'partnerA') continue;
     } else if (target === 'shared_and_events') {
       if (priv) continue;
     } else if (target === 'all') {
@@ -262,11 +262,9 @@ export function parseIcsWithShiftDetection(
   };
 
   const unescapeIcsText = (str: string) =>
-    str
-      .replace(/\\n/gi, '\n')
-      .replace(/\\,/g, ',')
-      .replace(/\\;/g, ';')
-      .replace(/\\\\/g, '\\');
+    str.replace(/\\([nN,;\\])/g, (_, ch: string) =>
+      ch === 'n' || ch === 'N' ? '\n' : ch
+    );
 
   const nowIso = new Date().toISOString();
   const catInfo = CATEGORY_MAP[defaultCategoryId] || CATEGORY_MAP.shared;
@@ -307,9 +305,11 @@ export function parseIcsWithShiftDetection(
             computedEndDate = parsedEnd.date;
           }
 
-          // ナスカレ由来のシフト項目か判定（例: "[ナスカレ] 日勤", "日勤", "夜勤", "公休", "休み", "準夜" 等）
+          // ナスカレ由来のシフト項目・PairCal自身が出力したシフト項目（例: "🐻ゆうと: ☀️日勤"）を判定
           const strippedForShift = cleanTitle
             .replace(/^(\[.*?\]|【.*?】)\s*/, '')
+            .replace(/^[🐻🐰🐱🐶🦊🐼🐨🦁🐥🐧🧑👩🤵👰][^:：]{0,12}[:：]\s*/, '')
+            .replace(/^(?:[\p{Emoji_Presentation}\p{Extended_Pictographic}][\uFE0F\u200D\p{Emoji_Modifier}]*)+\s*/u, '')
             .trim();
 
           const matchedStamp =

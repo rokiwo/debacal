@@ -529,6 +529,23 @@ const FIXED_HOLIDAYS: Record<string, string> = {
   '2027-10-11': 'スポーツの日',
   '2027-11-03': '文化の日',
   '2027-11-23': '勤労感謝の日',
+  // 2028年
+  '2028-01-01': '元日',
+  '2028-01-10': '成人の日',
+  '2028-02-11': '建国記念の日',
+  '2028-02-23': '天皇誕生日',
+  '2028-03-20': '春分の日',
+  '2028-04-29': '昭和の日',
+  '2028-05-03': '憲法記念日',
+  '2028-05-04': 'みどりの日',
+  '2028-05-05': 'こどもの日',
+  '2028-07-17': '海の日',
+  '2028-08-11': '山の日',
+  '2028-09-18': '敬老の日',
+  '2028-09-22': '秋分の日',
+  '2028-10-09': 'スポーツの日',
+  '2028-11-03': '文化の日',
+  '2028-11-23': '勤労感謝の日',
 };
 
 export function getJapaneseHoliday(dateStr: string): string | null {
@@ -751,10 +768,11 @@ export function isShiftConsideredHoliday(
   ) {
     return false;
   }
+  const label = shift.customLabel || stamp?.label || '';
+  if (label && /半休|休出|休日出勤/.test(label)) return false;
   if (stamp?.isHoliday === true) return true;
   if (stamp?.isHoliday === false) return false;
-  const label = shift.customLabel || stamp?.label || '';
-  if (!label || /半休|休出|休日出勤/.test(label)) return false;
+  if (!label) return false;
   return /^(休|休み|公休|有休|有給|特休|夏休|冬休|振休|代休)$|休み|有休|公休|夏休|冬休/.test(
     label
   );

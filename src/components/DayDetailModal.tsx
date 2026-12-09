@@ -402,9 +402,11 @@ export const DayDetailModal: React.FC<DayDetailModalProps> = ({
     isShiftConsideredHoliday(shiftA, stampA) && isShiftConsideredHoliday(shiftB, stampB);
 
   const dayEvents = Object.values(store.events || {})
-    .filter((e): e is ScheduleEvent =>
-      Boolean(e && !e.deletedAt && !e.isTask && e.date === dateStr && isEventVisibleToPartner(e, activePartner))
-    )
+    .filter((e): e is ScheduleEvent => {
+      if (!e || e.deletedAt || e.isTask || !isEventVisibleToPartner(e, activePartner)) return false;
+      const endStr = e.endDate && e.endDate >= e.date ? e.endDate : e.date;
+      return e.date <= dateStr && endStr >= dateStr;
+    })
     .sort((a, b) => {
       if (a.isAllDay !== b.isAllDay) return a.isAllDay ? -1 : 1;
       return (a.startTime || '00:00').localeCompare(b.startTime || '00:00');
@@ -541,8 +543,15 @@ export const DayDetailModal: React.FC<DayDetailModalProps> = ({
     const finalCat = resolveCategoryInfo(effectiveCategoryId, store.categories, store.metadata);
 
     const newEvent: ScheduleEvent = {
+      ...(existing || {}),
       id: editingEventId || `ev_${Date.now()}_${Math.random().toString(36).slice(2, 7)}`,
       date: finalDate,
+      endDate:
+        existing?.endDate && existing.endDate >= finalDate
+          ? existing.endDate
+          : existing?.endDate
+          ? finalDate
+          : undefined,
       title: title.trim(),
       categoryId: effectiveCategoryId,
       color: finalCat.accentColor,
@@ -555,7 +564,8 @@ export const DayDetailModal: React.FC<DayDetailModalProps> = ({
       isCompleted: existing ? existing.isCompleted : false,
       notifyTarget: effectivePrivateFor ? activePartner : notifyTarget,
       reminderMinutes,
-      googleCalSynced: existing?.googleCalSynced || autoOpenGoogleCal,
+      googleCalSynced: existing ? false : autoOpenGoogleCal,
+      ...(isTask ? { googleTaskSynced: false } : {}),
       privateFor: effectivePrivateFor,
       createdBy: existing ? existing.createdBy : activePartner,
       createdAt: existing ? existing.createdAt : nowIso,
@@ -814,7 +824,7 @@ export const DayDetailModal: React.FC<DayDetailModalProps> = ({
                                 type="button"
                                 onClick={() => {
                                   const cleaned = title.replace(
-                                    /^[\p{Emoji_Presentation}\p{Extended_Pictographic}]+\s*/u,
+                                    /^(?:[\p{Emoji_Presentation}\p{Extended_Pictographic}][\uFE0F\u200D\p{Emoji_Modifier}]*)+\s*/u,
                                     ''
                                   );
                                   setTitle(`${ic} ${cleaned}`);
@@ -866,35 +876,41 @@ export const DayDetailModal: React.FC<DayDetailModalProps> = ({
                       />
                     </div>
 
-                    {/* カテゴリ選択（二人予定・夫予定・妻予定＋追加項目） */}
-                    <div className="flex flex-wrap items-center gap-1.5">
-                      {categories.map((c) => {
-                        const cat = resolveCategoryInfo(c.id, store.categories, store.metadata);
-                        const selected = categoryId === c.id;
-                        return (
-                          <button
-                            key={c.id}
-                            type="button"
-                            onClick={() => handleSelectCategory(c.id)}
-                            style={
-                              selected
-                                ? { backgroundColor: cat.accentColor, color: '#fff' }
-                                : { backgroundColor: cat.bgColor, color: cat.textColor }
-                            }
-                            className="px-2.5 py-1 rounded-xl text-xs font-extrabold transition-all"
-                          >
-                            {cat.icon} {cat.shortLabel}
-                          </button>
-                        );
-                      })}
-                      <button
-                        type="button"
-                        onClick={onOpenCategoryManager}
-                        className="px-2 py-1 rounded-xl bg-stone-100 text-stone-600 text-[10px] font-bold"
-                      >
-                        ＋項目編集
-                      </button>
-                    </div>
+                    {/* カテゴリ選択（通常予定のみ表示：タスクは操作者専用として自動設定） */}
+                    {isTask ? (
+                      <div className="px-3 py-2 rounded-xl bg-amber-50/80 border border-amber-200/80 text-[11px] font-bold text-amber-800">
+                        🔒 ここから登録するタスクは「{activePartner === 'partnerA' ? partnerA.name : partnerB.name}専用（個人タスク）」としてタスク管理画面に保存されます。夫婦共有の買い物は「🛒買い物」から追加できます。
+                      </div>
+                    ) : (
+                      <div className="flex flex-wrap items-center gap-1.5">
+                        {categories.map((c) => {
+                          const cat = resolveCategoryInfo(c.id, store.categories, store.metadata);
+                          const selected = categoryId === c.id;
+                          return (
+                            <button
+                              key={c.id}
+                              type="button"
+                              onClick={() => handleSelectCategory(c.id)}
+                              style={
+                                selected
+                                  ? { backgroundColor: cat.accentColor, color: '#fff' }
+                                  : { backgroundColor: cat.bgColor, color: cat.textColor }
+                              }
+                              className="px-2.5 py-1 rounded-xl text-xs font-extrabold transition-all"
+                            >
+                              {cat.icon} {cat.shortLabel}
+                            </button>
+                          );
+                        })}
+                        <button
+                          type="button"
+                          onClick={onOpenCategoryManager}
+                          className="px-2 py-1 rounded-xl bg-stone-100 text-stone-600 text-[10px] font-bold"
+                        >
+                          ＋項目編集
+                        </button>
+                      </div>
+                    )}
 
                     {/* 時間設定 */}
                     <div className="flex flex-wrap items-center gap-3 text-xs">
@@ -939,6 +955,7 @@ export const DayDetailModal: React.FC<DayDetailModalProps> = ({
                         </span>
                       </div>
 
+                      {!isTask && !isPrivate && (
                       <div className="grid grid-cols-3 gap-1.5">
                         <button
                           type="button"
@@ -974,6 +991,7 @@ export const DayDetailModal: React.FC<DayDetailModalProps> = ({
                           💕 2人の端末とも
                         </button>
                       </div>
+                      )}
 
                       {/* 通知タイミング */}
                       <div className="flex flex-wrap items-center gap-1.5 pt-1">
@@ -1318,6 +1336,10 @@ export const DayDetailModal: React.FC<DayDetailModalProps> = ({
                         </span>
                       )}
                     </span>
+                  ) : shiftA && !shiftA.deletedAt && (shiftA.customLabel || shiftA.stampId) ? (
+                    <span className="px-2.5 py-0.5 rounded-lg bg-stone-200 text-stone-700 font-black text-xs shadow-2xs">
+                      {shiftA.customLabel || 'シフト'}
+                    </span>
                   ) : (
                     <span className="text-stone-400 font-bold text-[11px]">シフト未設定</span>
                   )}
@@ -1407,6 +1429,10 @@ export const DayDetailModal: React.FC<DayDetailModalProps> = ({
                           {shiftB?.startTime || stampB.startTime}〜{shiftB?.endTime || stampB.endTime}
                         </span>
                       )}
+                    </span>
+                  ) : shiftB && !shiftB.deletedAt && (shiftB.customLabel || shiftB.stampId) ? (
+                    <span className="px-2.5 py-0.5 rounded-lg bg-stone-200 text-stone-700 font-black text-xs shadow-2xs">
+                      {shiftB.customLabel || 'シフト'}
                     </span>
                   ) : (
                     <span className="text-stone-400 font-bold text-[11px]">シフト未設定</span>

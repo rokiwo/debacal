@@ -190,7 +190,12 @@ export const TopHeader: React.FC<TopHeaderProps> = ({
               </button>
               <button
                 type="button"
-                onClick={() => setShowMonthPicker(!showMonthPicker)}
+                onClick={() => {
+                  setShowMonthPicker(!showMonthPicker);
+                  setShowOvertimePopup(false);
+                  setShowHolidayPopup(false);
+                  setShowThemePicker(false);
+                }}
                 className="px-1.5 py-0.5 rounded-lg hover:bg-[#FFF0F5] flex items-baseline gap-0.5"
               >
                 <span className="text-[10px] sm:text-xs font-bold text-stone-400">{year}年</span>
@@ -370,6 +375,8 @@ export const TopHeader: React.FC<TopHeaderProps> = ({
                       onClick={() => {
                         setShowOvertimePopup(!showOvertimePopup);
                         setShowHolidayPopup(false);
+                        setShowMonthPicker(false);
+                        setShowThemePicker(false);
                       }}
                       className="flex items-center gap-0.5 sm:gap-1 px-1.5 sm:px-2.5 py-1 rounded-xl bg-[#FFF6D6] hover:bg-[#FFE8A3] border border-[#FFE28A] text-[#8A5A00] text-[11px] sm:text-xs font-black shadow-2xs active:scale-95 transition-all"
                       title={`${currentPartner.name}の今月の残業時間・休日出勤時間・バイト回数を確認`}
@@ -397,6 +404,8 @@ export const TopHeader: React.FC<TopHeaderProps> = ({
                   onClick={() => {
                     setShowHolidayPopup(!showHolidayPopup);
                     setShowOvertimePopup(false);
+                    setShowMonthPicker(false);
+                    setShowThemePicker(false);
                   }}
                   className="flex items-center gap-0.5 sm:gap-1 px-1.5 sm:px-2.5 py-1 rounded-xl bg-[#FFE5EC] hover:bg-[#FFD1DC] border border-[#FFC2D1] text-[#9E2A47] text-[11px] sm:text-xs font-black shadow-2xs active:scale-95 transition-all"
                   title="ふたり共通のお休み日"
@@ -525,7 +534,8 @@ export const TopHeader: React.FC<TopHeaderProps> = ({
                           <span>💡 仮・見込み残業:</span>
                         </span>
                         <span className="font-black text-rose-600">
-                          +{activeSum.tentativeExtraMinutes}分 ({activeSum.tentativeExtraFormatted})
+                          +{activeSum.tentativeExtraMinutes}分
+                          {activeSum.tentativeExtraMinutes >= 60 && ` (${activeSum.tentativeExtraFormatted})`}
                         </span>
                       </div>
                       <div className="flex flex-wrap gap-1">
@@ -641,9 +651,20 @@ export const TopHeader: React.FC<TopHeaderProps> = ({
           )}
         </div>
 
+        {(showOvertimePopup || showHolidayPopup || showMonthPicker) && (
+          <div
+            className="fixed inset-0 z-40"
+            onClick={() => {
+              setShowOvertimePopup(false);
+              setShowHolidayPopup(false);
+              setShowMonthPicker(false);
+            }}
+          />
+        )}
+
         {/* 年月ジャンプピッカー */}
         {showMonthPicker && (
-          <div className="bg-white rounded-3xl p-3 border-2 border-[#FFE5EC] shadow-lg flex flex-wrap items-center justify-between gap-2 animate-pop">
+          <div className="relative z-50 bg-white rounded-3xl p-3 border-2 border-[#FFE5EC] shadow-lg flex flex-wrap items-center justify-between gap-2 animate-pop">
             <div className="flex items-center gap-1.5">
               {[year - 1, year, year + 1].map((y) => (
                 <button
@@ -729,6 +750,18 @@ export const TopHeader: React.FC<TopHeaderProps> = ({
                 </button>
               );
             })}
+            <button
+              type="button"
+              onClick={() => onChangeFilter('private')}
+              className={`px-2 sm:px-2.5 py-0.5 sm:py-1 rounded-full text-[11px] font-extrabold transition-all flex items-center gap-1 shrink-0 ${
+                filterCategory === 'private'
+                  ? 'bg-stone-800 text-white shadow-2xs'
+                  : 'bg-white text-stone-600 border border-stone-200/80'
+              }`}
+            >
+              <span>🔒</span>
+              <span>じぶん限定</span>
+            </button>
           </div>
       </div>
     </header>

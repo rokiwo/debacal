@@ -360,6 +360,17 @@ export const VoiceEventModal: React.FC<VoiceEventModalProps> = ({
       };
 
       rec.onend = () => {
+        const leftover = interimTextRef.current.trim();
+        if (leftover) {
+          const cur = confirmedPhrasesRef.current;
+          const nextPhrases =
+            cur.length === 0 || cur[cur.length - 1] !== leftover ? [...cur, leftover] : cur;
+          confirmedPhrasesRef.current = nextPhrases;
+          setConfirmedPhrases(nextPhrases);
+          interimTextRef.current = '';
+          setInterimText('');
+          updateAiAndForm(nextPhrases, '');
+        }
         setIsListening(false);
         isRecordingActiveRef.current = false;
       };
@@ -577,7 +588,7 @@ export const VoiceEventModal: React.FC<VoiceEventModalProps> = ({
         startTime: isAllDay ? undefined : startTime,
         endTime: isAllDay ? undefined : endTime,
         supportBadges: supportBadges.length > 0 ? supportBadges : undefined,
-        isTentative,
+        isTentative: finalTentative,
         privateFor: isPrivate ? activePartner : undefined,
         createdBy: activePartner,
         createdAt: nowIso,
@@ -1062,7 +1073,7 @@ export const VoiceEventModal: React.FC<VoiceEventModalProps> = ({
                   })}
                 </div>
 
-                {/* サポートバッジ */}
+                {/* サポートバッジ（音声認識で付いた追加バッジもタップで解除可能） */}
                 <div className="flex flex-wrap gap-1 pt-1">
                   {SUPPORT_BADGE_PRESETS.slice(0, 5).map((b) => {
                     const active = supportBadges.includes(b.id);
@@ -1087,6 +1098,21 @@ export const VoiceEventModal: React.FC<VoiceEventModalProps> = ({
                       </button>
                     );
                   })}
+                  {supportBadges
+                    .filter((badgeId) => !SUPPORT_BADGE_PRESETS.slice(0, 5).some((p) => p.id === badgeId))
+                    .map((extraBadge) => (
+                      <button
+                        key={extraBadge}
+                        type="button"
+                        onClick={() =>
+                          setSupportBadges(supportBadges.filter((x) => x !== extraBadge))
+                        }
+                        className="px-2 py-1 rounded-lg text-[11px] font-bold border bg-[#FFF6D6] border-[#FFB703] text-[#8A5A00]"
+                        title="タップして解除"
+                      >
+                        {extraBadge} ✕
+                      </button>
+                    ))}
                 </div>
               </div>
             )}

@@ -25,6 +25,9 @@ function base64ToUint8(base64: string): Uint8Array {
 
 // パスワード文字列とSaltから AES-GCM 256bit 暗号鍵を導出
 async function deriveAesKey(password: string, salt: Uint8Array, iterations = PBKDF2_ITERATIONS): Promise<CryptoKey> {
+  if (typeof window === 'undefined' || !window.crypto?.subtle) {
+    throw new Error('HTTPS環境ではないため暗号化API（Web Crypto）を利用できません。');
+  }
   const encoder = new TextEncoder();
   const keyMaterial = await window.crypto.subtle.importKey(
     'raw',

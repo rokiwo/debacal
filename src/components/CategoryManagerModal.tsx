@@ -70,6 +70,9 @@ export const CategoryManagerModal: React.FC<CategoryManagerModalProps> = ({
   };
 
   const handleAddTemplate = (tpl: (typeof QUICK_CATEGORY_TEMPLATES)[number]) => {
+    if (sorted.some((c) => c.label.trim() === tpl.label.trim())) {
+      return;
+    }
     const pal = PASTEL_COLOR_PALETTE[tpl.paletteIdx] || PASTEL_COLOR_PALETTE[0];
     const created: CalendarCategoryItem = {
       id: `cat_${Date.now()}_${Math.random().toString(36).slice(2, 6)}`,
@@ -87,6 +90,10 @@ export const CategoryManagerModal: React.FC<CategoryManagerModalProps> = ({
 
   const handleDelete = (id: string) => {
     if (sorted.length <= 1) return;
+    if (id === 'shared' || id === 'partnerA' || id === 'partnerB') {
+      alert('基本の3項目（二人予定・パートナー予定）は削除できません。');
+      return;
+    }
     const next = sorted
       .filter((c) => c.id !== id)
       .map((c, idx) => ({ ...c, order: idx + 1 }));
