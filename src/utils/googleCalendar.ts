@@ -1691,6 +1691,7 @@ export async function syncWithGoogleCalendar(
   updatedCount: number;
   pushedCount: number;
   tasksSupported?: boolean;
+  needsMirrorFollowUp?: boolean;
   statusMessage: string;
 }> {
   if (!config.enabled) {
@@ -1866,17 +1867,110 @@ export async function syncWithGoogleCalendar(
 
   const lastSyncedMs = config.lastGoogleSyncedAt ? Date.parse(config.lastGoogleSyncedAt) || 0 : 0;
   let allTargetsSucceeded = true;
+  let needsMirrorFollowUp = false;
 
+  const hasPartnerATasks = targets.some((t) => t.key === 'partnerA' && t.syncTasks);
   const hasSeparatePartnerBTasks = targets.some((t) => t.key === 'partnerB' && t.syncTasks);
+  const canMirrorShoppingBoth = hasPartnerATasks && hasSeparatePartnerBTasks;
+
+  const getOtherPartnerKey = (k: 'partnerA' | 'partnerB'): 'partnerA' | 'partnerB' =>
+    k === 'partnerA' ? 'partnerB' : 'partnerA';
+
+  const getLegacyTaskOwner = (ev: ScheduleEvent): 'partnerA' | 'partnerB' => {
+    if (!ev.isShoppingItem) {
+      return getEffectivePrivateFor(ev) === 'partnerB' ? 'partnerB' : 'partnerA';
+    }
+    if (ev.id.startsWith('gtask_partnerB_')) return 'partnerB';
+    if (ev.id.startsWith('gtask_partnerA_')) return 'partnerA';
+    if (!hasSeparatePartnerBTasks) return 'partnerA';
+    return ev.createdBy === 'partnerB' ? 'partnerB' : 'partnerA';
+  };
+
+  const getTaskGoogleIdForTarget = (
+    ev: ScheduleEvent,
+    k: 'partnerA' | 'partnerB'
+  ): string | undefined => {
+    if (ev.googleTaskIds && ev.googleTaskIds[k]) {
+      return ev.googleTaskIds[k];
+    }
+    if (
+      ev.googleTaskId &&
+      (!ev.googleTaskIds || Object.keys(ev.googleTaskIds).length === 0)
+    ) {
+      return getLegacyTaskOwner(ev) === k ? ev.googleTaskId : undefined;
+    }
+    return undefined;
+  };
+
+  const getTaskGoogleListIdForTarget = (
+    ev: ScheduleEvent,
+    k: 'partnerA' | 'partnerB'
+  ): string | undefined => {
+    if (ev.googleTaskListIds && ev.googleTaskListIds[k]) {
+      return ev.googleTaskListIds[k];
+    }
+    if (ev.googleTaskListId && getTaskGoogleIdForTarget(ev, k) === ev.googleTaskId) {
+      return ev.googleTaskListId;
+    }
+    return undefined;
+  };
+
+  const isTaskSyncedForTarget = (
+    ev: ScheduleEvent,
+    k: 'partnerA' | 'partnerB'
+  ): boolean => {
+    if (ev.googleTaskSyncedBy && typeof ev.googleTaskSyncedBy[k] === 'boolean') {
+      return Boolean(ev.googleTaskSyncedBy[k]);
+    }
+    if (ev.googleTaskSynced === false) return false;
+    return Boolean(getTaskGoogleIdForTarget(ev, k) && ev.googleTaskSynced);
+  };
+
+  const buildNormalizedTaskIdMaps = (ev: ScheduleEvent) => {
+    const taskIds: { partnerA?: string; partnerB?: string } = { ...(ev.googleTaskIds || {}) };
+    const taskListIds: { partnerA?: string; partnerB?: string } = {
+      ...(ev.googleTaskListIds || {}),
+    };
+    if (ev.googleTaskId && Object.keys(taskIds).length === 0) {
+      const owner = getLegacyTaskOwner(ev);
+      taskIds[owner] = ev.googleTaskId;
+      if (ev.googleTaskListId) taskListIds[owner] = ev.googleTaskListId;
+    }
+    const syncedBy: { partnerA?: boolean; partnerB?: boolean } = {
+      ...(ev.googleTaskSyncedBy || {}),
+    };
+    if (Object.keys(syncedBy).length === 0) {
+      if (taskIds.partnerA) syncedBy.partnerA = Boolean(ev.googleTaskSynced);
+      if (taskIds.partnerB) syncedBy.partnerB = Boolean(ev.googleTaskSynced);
+    }
+    return { taskIds, taskListIds, syncedBy };
+  };
+
+  const computeGlobalTaskSynced = (
+    ev: ScheduleEvent,
+    syncedBy: { partnerA?: boolean; partnerB?: boolean }
+  ): boolean => {
+    if (ev.isShoppingItem && !ev.privateFor) {
+      if (canMirrorShoppingBoth) {
+        return Boolean(syncedBy.partnerA && syncedBy.partnerB);
+      }
+      return Boolean(hasPartnerATasks ? syncedBy.partnerA : syncedBy.partnerB);
+    }
+    const owner: 'partnerA' | 'partnerB' =
+      getEffectivePrivateFor(ev) === 'partnerB' ? 'partnerB' : 'partnerA';
+    return Boolean(syncedBy[owner]);
+  };
+
   const shouldSyncTaskWithTarget = (
     ev: ScheduleEvent,
     targetKey: 'partnerA' | 'partnerB' | 'shared',
     defaultCreator: PartnerId
   ): boolean => {
+    if (targetKey === 'shared') return false;
     if (ev.isShoppingItem) {
       if (ev.privateFor) return ev.privateFor === defaultCreator;
-      if (!hasSeparatePartnerBTasks) return targetKey === 'partnerA';
-      return (ev.createdBy || 'partnerA') === defaultCreator;
+      // 共有買い物タスクは、Google Tasks同期が有効な両パートナーへ双方向ミラー同期する
+      return true;
     }
     return getEffectivePrivateFor(ev) === defaultCreator;
   };
@@ -1965,16 +2059,18 @@ export async function syncWithGoogleCalendar(
     const upserts = [...eventUpserts, ...shiftUpserts];
 
     // 1c. このターゲットの Google Tasks (ToDoリスト) へ送信すべきタスク・買い物リスト（削除／追加・更新・完了）を抽出
+    const taskTargetKey = target.key === 'partnerB' ? 'partnerB' : 'partnerA';
     const taskDeletions = target.syncTasks
       ? Object.values(nextEvents)
           .filter((ev) => {
-            if (!ev || !ev.isTask || !ev.deletedAt || !ev.googleTaskId) return false;
-            return shouldSyncTaskWithTarget(ev, target.key, target.defaultCreator);
+            if (!ev || !ev.isTask || !ev.deletedAt) return false;
+            if (!shouldSyncTaskWithTarget(ev, target.key, target.defaultCreator)) return false;
+            return Boolean(getTaskGoogleIdForTarget(ev, taskTargetKey));
           })
           .map((ev) => ({
             id: ev.id,
-            googleTaskId: ev.googleTaskId,
-            googleTaskListId: ev.googleTaskListId,
+            googleTaskId: getTaskGoogleIdForTarget(ev, taskTargetKey),
+            googleTaskListId: getTaskGoogleListIdForTarget(ev, taskTargetKey),
           }))
       : [];
 
@@ -1983,9 +2079,10 @@ export async function syncWithGoogleCalendar(
           .filter((ev) => {
             if (!ev || !ev.isTask || ev.deletedAt) return false;
             if (!shouldSyncTaskWithTarget(ev, target.key, target.defaultCreator)) return false;
-            // Google側とすでに同期済み（googleTaskIdあり ＆ googleTaskSynced===true）のタスクは
-            // 再プッシュしない（Geminiから取り込んだタスクの不要な書き換え・二重登録を完全防止）
-            if (ev.googleTaskId && ev.googleTaskSynced) return false;
+            const existingTaskId = getTaskGoogleIdForTarget(ev, taskTargetKey);
+            const syncedForThisTarget = isTaskSyncedForTarget(ev, taskTargetKey);
+            // このパートナー側とすでに同期済み（IDあり ＆ 同期済み）なら再プッシュしない（二重登録防止）
+            if (existingTaskId && syncedForThisTarget) return false;
             return true;
           })
           .map((ev) => {
@@ -2007,8 +2104,8 @@ export async function syncWithGoogleCalendar(
               : ev.date;
             return {
               id: ev.id,
-              googleTaskId: ev.googleTaskId,
-              googleTaskListId: ev.googleTaskListId,
+              googleTaskId: getTaskGoogleIdForTarget(ev, taskTargetKey),
+              googleTaskListId: getTaskGoogleListIdForTarget(ev, taskTargetKey),
               date: pushedDate,
               title: pushedTitle,
               memo: pushedMemo,
@@ -2541,9 +2638,11 @@ export async function syncWithGoogleCalendar(
       }
     }
 
-    // 5. Google Tasks (Google ToDoリスト) との双方向同期（Tasks API有効時）
+    // 5. Google Tasks (Google ToDoリスト) との双方向同期（Tasks API有効時・買い物リストは2人へ双方向ミラー同期）
     if (target.syncTasks && data.tasksSupported) {
       anyTasksSupported = true;
+      const tKey: 'partnerA' | 'partnerB' = target.key === 'partnerB' ? 'partnerB' : 'partnerA';
+      const otherKey = getOtherPartnerKey(tKey);
       const pushedTaskMap = data.pushedTaskMapping || {};
       const pushedTaskIdsNow = new Set(taskUpserts.map((tu) => tu.id));
       const seenGoogleTaskIds = new Set<string>();
@@ -2551,11 +2650,22 @@ export async function syncWithGoogleCalendar(
       for (const delTask of taskDeletions) {
         const localDel = nextEvents[delTask.id];
         if (localDel && localDel.deletedAt) {
+          const { taskIds, taskListIds, syncedBy } = buildNormalizedTaskIdMaps(localDel);
+          delete taskIds[tKey];
+          delete taskListIds[tKey];
+          syncedBy[tKey] = true;
+          const remainingIds = Object.keys(taskIds).length > 0 ? taskIds : undefined;
+          const remainingListIds = Object.keys(taskListIds).length > 0 ? taskListIds : undefined;
           nextEvents[delTask.id] = {
             ...localDel,
-            googleTaskId: undefined,
-            googleTaskListId: undefined,
-            googleTaskSynced: true,
+            googleTaskId: remainingIds ? taskIds.partnerA || taskIds.partnerB : undefined,
+            googleTaskListId: remainingListIds
+              ? taskListIds.partnerA || taskListIds.partnerB
+              : undefined,
+            googleTaskIds: remainingIds,
+            googleTaskListIds: remainingListIds,
+            googleTaskSyncedBy: syncedBy,
+            googleTaskSynced: !remainingIds,
             updatedAt: idBumpIso,
           };
         }
@@ -2564,18 +2674,34 @@ export async function syncWithGoogleCalendar(
       for (const [paircalId, taskRef] of Object.entries(pushedTaskMap)) {
         const localTask = nextEvents[paircalId];
         if (localTask && !localTask.deletedAt && taskRef?.googleTaskId) {
+          const { taskIds, taskListIds, syncedBy } = buildNormalizedTaskIdMaps(localTask);
+          const prevTaskId = taskIds[tKey];
+          const prevListId = taskListIds[tKey];
+          const wasSynced = Boolean(syncedBy[tKey]);
           if (
-            localTask.googleTaskId !== taskRef.googleTaskId ||
-            localTask.googleTaskListId !== taskRef.googleTaskListId ||
-            !localTask.googleTaskSynced
+            prevTaskId !== taskRef.googleTaskId ||
+            (taskRef.googleTaskListId && prevListId !== taskRef.googleTaskListId) ||
+            !wasSynced
           ) {
-            const hadDifferentId =
-              Boolean(localTask.googleTaskId) && localTask.googleTaskId !== taskRef.googleTaskId;
+            const hadDifferentId = Boolean(prevTaskId) && prevTaskId !== taskRef.googleTaskId;
+            taskIds[tKey] = taskRef.googleTaskId;
+            if (taskRef.googleTaskListId) {
+              taskListIds[tKey] = taskRef.googleTaskListId;
+            }
+            syncedBy[tKey] = true;
+            const globalSynced = computeGlobalTaskSynced(localTask, syncedBy);
             nextEvents[paircalId] = {
               ...localTask,
-              googleTaskSynced: true,
-              googleTaskId: taskRef.googleTaskId,
-              googleTaskListId: taskRef.googleTaskListId || localTask.googleTaskListId,
+              googleTaskSynced: globalSynced,
+              googleTaskSyncedBy: syncedBy,
+              googleTaskId: taskIds.partnerA || taskIds.partnerB || taskRef.googleTaskId,
+              googleTaskListId:
+                taskListIds.partnerA ||
+                taskListIds.partnerB ||
+                taskRef.googleTaskListId ||
+                localTask.googleTaskListId,
+              googleTaskIds: taskIds,
+              googleTaskListIds: Object.keys(taskListIds).length > 0 ? taskListIds : undefined,
               ...(hadDifferentId ? { updatedAt: idBumpIso } : {}),
             };
             totalPushed++;
@@ -2588,28 +2714,46 @@ export async function syncWithGoogleCalendar(
         if (!remTask.googleTaskId) continue;
         seenGoogleTaskIds.add(remTask.googleTaskId);
 
-        // GoogleタスクIDの完全一致を最優先（繰り返しタスクで次回分が前回の [PAIRCAL_ID:...] を引き継いでも別タスクとして確実に取り込む）
+        const shopTaskDet = detectShoppingItemFromRemote(remTask.title, remTask.memo, {
+          allowNaturalDictionary: true,
+          taskListTitle: remTask.googleTaskListTitle,
+        });
+
+        // 1) このパートナー側の GoogleタスクID 完全一致を最優先
         let matchedLocal: ScheduleEvent | undefined = Object.values(nextEvents).find(
           (e) =>
-            e.googleTaskId === remTask.googleTaskId &&
+            getTaskGoogleIdForTarget(e, tKey) === remTask.googleTaskId &&
             (Boolean(e.isShoppingItem) || getEffectivePrivateFor(e) === target.defaultCreator)
         );
+        // 2) [PAIRCAL_ID:...] による突合（繰り返しタスク別インスタンス除外）
         if (!matchedLocal && remTask.paircalId && nextEvents[remTask.paircalId]) {
           const candidate = nextEvents[remTask.paircalId];
+          const candTaskIdForThis = getTaskGoogleIdForTarget(candidate, tKey);
           const isDifferentRecurringInstance =
-            Boolean(candidate.googleTaskId) &&
-            candidate.googleTaskId !== remTask.googleTaskId &&
+            Boolean(candTaskIdForThis) &&
+            candTaskIdForThis !== remTask.googleTaskId &&
             (Boolean(candidate.isCompleted) !== Boolean(remTask.isCompleted) ||
               Boolean(remTask.date && candidate.date && remTask.date !== candidate.date));
           if (!isDifferentRecurringInstance) {
             matchedLocal = candidate;
           }
         }
+        // 3) 共有買い物の重複防止：相手側で登録済みの同名買い物タスクにこのパートナー側IDが未紐付けなら統合
+        if (!matchedLocal && shopTaskDet.isShopping && !remTask.paircalId) {
+          const normalizedTitle = shopTaskDet.cleanTitle.trim().toLowerCase();
+          if (normalizedTitle) {
+            matchedLocal = Object.values(nextEvents).find(
+              (e) =>
+                e &&
+                !e.deletedAt &&
+                Boolean(e.isShoppingItem) &&
+                !e.privateFor &&
+                !getTaskGoogleIdForTarget(e, tKey) &&
+                e.title.trim().toLowerCase() === normalizedTitle
+            );
+          }
+        }
 
-        const shopTaskDet = detectShoppingItemFromRemote(remTask.title, remTask.memo, {
-          allowNaturalDictionary: true,
-          taskListTitle: remTask.googleTaskListTitle,
-        });
         const isShoppingTask =
           shopTaskDet.isShopping || Boolean(matchedLocal?.isShoppingItem);
         const cleanTaskTitle = isShoppingTask
@@ -2621,6 +2765,7 @@ export async function syncWithGoogleCalendar(
         if (matchedLocal) {
           if (matchedLocal.deletedAt) continue;
 
+          const { taskIds, taskListIds, syncedBy } = buildNormalizedTaskIdMaps(matchedLocal);
           const remTimeMs = Date.parse(remTask.updatedAt || '') || 0;
           const locTimeMs = Date.parse(matchedLocal.updatedAt || '') || 0;
           const nextTaskDate = remTask.date || matchedLocal.date;
@@ -2643,8 +2788,9 @@ export async function syncWithGoogleCalendar(
             (matchedLocal.memo || '') !== (cleanTaskMemo || '');
 
           const wasPushedNow = pushedTaskIdsNow.has(matchedLocal.id);
+          const syncedForThis = isTaskSyncedForTarget(matchedLocal, tKey);
           const hasNoUnpushedLocalEdit =
-            Boolean(matchedLocal.googleTaskSynced) &&
+            syncedForThis &&
             !wasPushedNow &&
             (lastSyncedMs === 0 || locTimeMs <= lastSyncedMs);
 
@@ -2653,10 +2799,18 @@ export async function syncWithGoogleCalendar(
           if (
             hasTaskDiff &&
             !wasPushedNow &&
-            matchedLocal.googleTaskSynced !== false &&
+            syncedForThis &&
             (remTimeMs > locTimeMs + 2000 || hasNoUnpushedLocalEdit)
           ) {
-            nextEvents[matchedLocal.id] = {
+            taskIds[tKey] = remTask.googleTaskId;
+            if (remTask.googleTaskListId) taskListIds[tKey] = remTask.googleTaskListId;
+            syncedBy[tKey] = true;
+            // 共有買い物が片方のGoogleタスクで完了・編集された場合、もう片方のGoogleタスクへも即ミラー反映する
+            if (isShoppingTask && !matchedLocal.privateFor && canMirrorShoppingBoth) {
+              syncedBy[otherKey] = false;
+              needsMirrorFollowUp = true;
+            }
+            const updatedEv: ScheduleEvent = {
               ...matchedLocal,
               title: cleanTaskTitle,
               date: nextTaskDate,
@@ -2670,22 +2824,41 @@ export async function syncWithGoogleCalendar(
                     privateFor: undefined,
                   }
                 : {}),
-              googleTaskSynced: true,
-              googleTaskId: remTask.googleTaskId,
-              googleTaskListId: remTask.googleTaskListId || matchedLocal.googleTaskListId,
+              googleTaskIds: taskIds,
+              googleTaskListIds: Object.keys(taskListIds).length > 0 ? taskListIds : undefined,
+              googleTaskSyncedBy: syncedBy,
+              googleTaskId: taskIds.partnerA || taskIds.partnerB || remTask.googleTaskId,
+              googleTaskListId:
+                taskListIds.partnerA ||
+                taskListIds.partnerB ||
+                remTask.googleTaskListId ||
+                matchedLocal.googleTaskListId,
               updatedAt: remTask.updatedAt || new Date().toISOString(),
             };
+            updatedEv.googleTaskSynced = computeGlobalTaskSynced(updatedEv, syncedBy);
+            nextEvents[matchedLocal.id] = updatedEv;
             totalUpdated++;
           } else if (
-            matchedLocal.googleTaskId !== remTask.googleTaskId ||
-            !matchedLocal.googleTaskSynced
+            taskIds[tKey] !== remTask.googleTaskId ||
+            !syncedBy[tKey]
           ) {
-            nextEvents[matchedLocal.id] = {
+            taskIds[tKey] = remTask.googleTaskId;
+            if (remTask.googleTaskListId) taskListIds[tKey] = remTask.googleTaskListId;
+            syncedBy[tKey] = true;
+            const linkedEv: ScheduleEvent = {
               ...matchedLocal,
-              googleTaskSynced: true,
-              googleTaskId: remTask.googleTaskId,
-              googleTaskListId: remTask.googleTaskListId || matchedLocal.googleTaskListId,
+              googleTaskIds: taskIds,
+              googleTaskListIds: Object.keys(taskListIds).length > 0 ? taskListIds : undefined,
+              googleTaskSyncedBy: syncedBy,
+              googleTaskId: taskIds.partnerA || taskIds.partnerB || remTask.googleTaskId,
+              googleTaskListId:
+                taskListIds.partnerA ||
+                taskListIds.partnerB ||
+                remTask.googleTaskListId ||
+                matchedLocal.googleTaskListId,
             };
+            linkedEv.googleTaskSynced = computeGlobalTaskSynced(linkedEv, syncedBy);
+            nextEvents[matchedLocal.id] = linkedEv;
           }
         } else {
           const safeHash = stableGoogleIdKey(remTask.googleTaskId);
@@ -2696,7 +2869,20 @@ export async function syncWithGoogleCalendar(
           const catInfo = resolveCategoryInfo(taskCatId, categories, store.metadata);
           const nowIso = new Date().toISOString();
 
-          nextEvents[newId] = {
+          const initTaskIds: { partnerA?: string; partnerB?: string } = {
+            [tKey]: remTask.googleTaskId,
+          };
+          const initTaskListIds: { partnerA?: string; partnerB?: string } | undefined =
+            remTask.googleTaskListId ? { [tKey]: remTask.googleTaskListId } : undefined;
+          const initSyncedBy: { partnerA?: boolean; partnerB?: boolean } = {
+            [tKey]: true,
+            ...(isShoppingTask && canMirrorShoppingBoth ? { [otherKey]: false } : {}),
+          };
+          if (isShoppingTask && canMirrorShoppingBoth) {
+            needsMirrorFollowUp = true;
+          }
+
+          const importedEv: ScheduleEvent = {
             id: newId,
             date: remTask.date || getLocalTodayStr(),
             title: cleanTaskTitle,
@@ -2711,14 +2897,18 @@ export async function syncWithGoogleCalendar(
             isCompleted: nextTaskCompleted,
             notifyTarget: isShoppingTask ? 'both' : target.defaultCreator,
             privateFor: isShoppingTask ? undefined : target.defaultCreator,
-            googleTaskSynced: true,
+            googleTaskSynced: isShoppingTask && canMirrorShoppingBoth ? false : true,
+            googleTaskSyncedBy: initSyncedBy,
             syncedFromGoogle: true,
             googleTaskId: remTask.googleTaskId,
             googleTaskListId: remTask.googleTaskListId || undefined,
+            googleTaskIds: initTaskIds,
+            googleTaskListIds: initTaskListIds,
             createdBy: target.defaultCreator,
             createdAt: remTask.updatedAt || nowIso,
             updatedAt: remTask.updatedAt || nowIso,
           };
+          nextEvents[newId] = importedEv;
           totalImported++;
         }
       }
@@ -2730,9 +2920,10 @@ export async function syncWithGoogleCalendar(
         for (const [evId, localEv] of Object.entries(nextEvents)) {
           if (!localEv || localEv.deletedAt || !localEv.isTask) continue;
           if (!shouldSyncTaskWithTarget(localEv, target.key, target.defaultCreator)) continue;
-          if (!localEv.googleTaskSynced || !localEv.googleTaskId) continue;
+          const existingTaskId = getTaskGoogleIdForTarget(localEv, tKey);
+          if (!isTaskSyncedForTarget(localEv, tKey) || !existingTaskId) continue;
           totalSyncedTasks++;
-          if (!seenGoogleTaskIds.has(localEv.googleTaskId) && !pushedTaskMap[evId]) {
+          if (!seenGoogleTaskIds.has(existingTaskId) && !pushedTaskMap[evId]) {
             taskDeleteCandidates.push(evId);
           }
         }
@@ -2749,10 +2940,25 @@ export async function syncWithGoogleCalendar(
             const localEv = nextEvents[evId];
             if (!localEv) continue;
             const nowIso = new Date().toISOString();
+            const { taskIds, taskListIds, syncedBy } = buildNormalizedTaskIdMaps(localEv);
+            delete taskIds[tKey];
+            delete taskListIds[tKey];
+            syncedBy[tKey] = true;
+            const hasOtherPartnerTask = Boolean(taskIds[otherKey]);
+            if (hasOtherPartnerTask) {
+              syncedBy[otherKey] = false;
+              needsMirrorFollowUp = true;
+            }
             nextEvents[evId] = {
               ...localEv,
-              googleTaskId: undefined,
-              googleTaskListId: undefined,
+              googleTaskId: hasOtherPartnerTask ? taskIds[otherKey] : undefined,
+              googleTaskListId: hasOtherPartnerTask ? taskListIds[otherKey] : undefined,
+              googleTaskIds: hasOtherPartnerTask ? taskIds : undefined,
+              googleTaskListIds:
+                hasOtherPartnerTask && Object.keys(taskListIds).length > 0
+                  ? taskListIds
+                  : undefined,
+              googleTaskSyncedBy: syncedBy,
               googleTaskSynced: false,
               deletedAt: nowIso,
               updatedAt: nowIso,
@@ -2806,6 +3012,7 @@ export async function syncWithGoogleCalendar(
     updatedCount: totalUpdated,
     pushedCount: totalPushed,
     tasksSupported: anyTasksSupported,
+    needsMirrorFollowUp,
     statusMessage,
   };
 }

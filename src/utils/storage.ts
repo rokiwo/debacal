@@ -268,6 +268,20 @@ export function mergeCalendarStores(
                 ...(primary.googleEventIds || {}),
               }
             : undefined;
+        const mergedDelGTaskIds =
+          primary.googleTaskIds || (keepTaskFromSecondary && secondary.googleTaskIds)
+            ? {
+                ...(keepTaskFromSecondary ? secondary.googleTaskIds || {} : {}),
+                ...(primary.googleTaskIds || {}),
+              }
+            : undefined;
+        const mergedDelGTaskListIds =
+          primary.googleTaskListIds || (keepTaskFromSecondary && secondary.googleTaskListIds)
+            ? {
+                ...(keepTaskFromSecondary ? secondary.googleTaskListIds || {} : {}),
+                ...(primary.googleTaskListIds || {}),
+              }
+            : undefined;
         mergedEvents[id] = {
           ...primary,
           googleEventId:
@@ -281,6 +295,14 @@ export function mergeCalendarStores(
           googleTaskListId:
             primary.googleTaskListId ||
             (keepTaskFromSecondary ? secondary.googleTaskListId : undefined),
+          googleTaskIds:
+            mergedDelGTaskIds && Object.keys(mergedDelGTaskIds).length > 0
+              ? mergedDelGTaskIds
+              : undefined,
+          googleTaskListIds:
+            mergedDelGTaskListIds && Object.keys(mergedDelGTaskListIds).length > 0
+              ? mergedDelGTaskListIds
+              : undefined,
         };
       } else {
         mergedEvents[id] = primary;
@@ -293,13 +315,41 @@ export function mergeCalendarStores(
       !primary.googleEventId &&
       (!primary.googleEventIds || Object.keys(primary.googleEventIds).length === 0);
     const primaryClearedTaskIds =
-      primary.googleTaskSynced === true && !primary.googleTaskId;
+      primary.googleTaskSynced === true &&
+      !primary.googleTaskId &&
+      (!primary.googleTaskIds || Object.keys(primary.googleTaskIds).length === 0);
 
     const mergedGEventIds =
       primary.googleEventIds || (!primaryClearedCalIds && secondary.googleEventIds)
         ? {
             ...(!primaryClearedCalIds ? secondary.googleEventIds || {} : {}),
             ...(primary.googleEventIds || {}),
+          }
+        : undefined;
+
+    const mergedGTaskIds =
+      primary.googleTaskIds || (!primaryClearedTaskIds && secondary.googleTaskIds)
+        ? {
+            ...(!primaryClearedTaskIds ? secondary.googleTaskIds || {} : {}),
+            ...(primary.googleTaskIds || {}),
+          }
+        : undefined;
+
+    const mergedGTaskListIds =
+      primary.googleTaskListIds || (!primaryClearedTaskIds && secondary.googleTaskListIds)
+        ? {
+            ...(!primaryClearedTaskIds ? secondary.googleTaskListIds || {} : {}),
+            ...(primary.googleTaskListIds || {}),
+          }
+        : undefined;
+
+    const mergedTaskSyncedBy =
+      primary.googleTaskSynced === false && !primary.googleTaskSyncedBy
+        ? undefined
+        : primary.googleTaskSyncedBy || secondary.googleTaskSyncedBy
+        ? {
+            ...(secondary.googleTaskSyncedBy || {}),
+            ...(primary.googleTaskSyncedBy || {}),
           }
         : undefined;
 
@@ -320,6 +370,15 @@ export function mergeCalendarStores(
       googleTaskListId:
         primary.googleTaskListId ||
         (!primaryClearedTaskIds ? secondary.googleTaskListId : undefined),
+      googleTaskIds:
+        mergedGTaskIds && Object.keys(mergedGTaskIds).length > 0
+          ? mergedGTaskIds
+          : undefined,
+      googleTaskListIds:
+        mergedGTaskListIds && Object.keys(mergedGTaskListIds).length > 0
+          ? mergedGTaskListIds
+          : undefined,
+      googleTaskSyncedBy: mergedTaskSyncedBy,
       googleTaskSynced:
         primary.googleTaskSynced === false
           ? false

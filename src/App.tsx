@@ -922,6 +922,7 @@ export const App: React.FC = () => {
   const gcalSyncTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
   const gcalSyncInFlightRef = useRef<boolean>(false);
   const gcalSyncPendingRef = useRef<boolean>(false);
+  const mirrorFollowUpUsedRef = useRef<boolean>(false);
   const runSerializedGoogleSyncRef = useRef<() => Promise<void>>(async () => {});
   const shiftPushTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
   const lastFocusGoogleSyncAtRef = useRef<number>(Date.now());
@@ -1034,17 +1035,33 @@ export const App: React.FC = () => {
             ...curEv,
             googleTaskId: curEv.googleTaskId || syncedEv?.googleTaskId,
             googleTaskListId: curEv.googleTaskListId || syncedEv?.googleTaskListId,
+            googleTaskIds: {
+              ...(syncedEv?.googleTaskIds || {}),
+              ...(curEv.googleTaskIds || {}),
+            },
+            googleTaskListIds: {
+              ...(syncedEv?.googleTaskListIds || {}),
+              ...(curEv.googleTaskListIds || {}),
+            },
             googleEventId: curEv.googleEventId || syncedEv?.googleEventId,
             googleEventIds: {
               ...(syncedEv?.googleEventIds || {}),
               ...(curEv.googleEventIds || {}),
             },
-            ...(curEv.isTask ? { googleTaskSynced: false } : { googleCalSynced: false }),
+            ...(curEv.isTask
+              ? { googleTaskSynced: false, googleTaskSyncedBy: undefined }
+              : { googleCalSynced: false }),
           };
         }
       }
       if (hasInFlightLocalEdit) {
         gcalSyncPendingRef.current = true;
+      }
+      if (gcalRes.needsMirrorFollowUp && !mirrorFollowUpUsedRef.current) {
+        mirrorFollowUpUsedRef.current = true;
+        gcalSyncPendingRef.current = true;
+      } else {
+        mirrorFollowUpUsedRef.current = false;
       }
       const finalAfterGcal: CalendarDataStore = {
         ...safeAfterGcal,
@@ -1736,7 +1753,7 @@ export const App: React.FC = () => {
     (ev: ScheduleEvent) => {
       const curStore = latestStoreRef.current;
       const stampedEv: ScheduleEvent = ev.isTask
-        ? { ...ev, googleTaskSynced: false }
+        ? { ...ev, googleTaskSynced: false, googleTaskSyncedBy: undefined }
         : { ...ev, googleCalSynced: false };
       const nextStore: CalendarDataStore = {
         ...curStore,
@@ -1784,7 +1801,7 @@ export const App: React.FC = () => {
       const nextEvents = { ...curStore.events };
       for (const ev of evs) {
         nextEvents[ev.id] = ev.isTask
-          ? { ...ev, googleTaskSynced: false }
+          ? { ...ev, googleTaskSynced: false, googleTaskSyncedBy: undefined }
           : { ...ev, googleCalSynced: false };
       }
       void commitStore({ ...curStore, events: nextEvents }, true, true);
@@ -1827,6 +1844,7 @@ export const App: React.FC = () => {
             ...existing,
             isCompleted: nextCompleted,
             googleTaskSynced: false,
+            googleTaskSyncedBy: undefined,
             updatedAt: nowIso,
           },
         },
@@ -2209,12 +2227,22 @@ export const App: React.FC = () => {
             ...curEv,
             googleTaskId: curEv.googleTaskId || syncedEv?.googleTaskId,
             googleTaskListId: curEv.googleTaskListId || syncedEv?.googleTaskListId,
+            googleTaskIds: {
+              ...(syncedEv?.googleTaskIds || {}),
+              ...(curEv.googleTaskIds || {}),
+            },
+            googleTaskListIds: {
+              ...(syncedEv?.googleTaskListIds || {}),
+              ...(curEv.googleTaskListIds || {}),
+            },
             googleEventId: curEv.googleEventId || syncedEv?.googleEventId,
             googleEventIds: {
               ...(syncedEv?.googleEventIds || {}),
               ...(curEv.googleEventIds || {}),
             },
-            ...(curEv.isTask ? { googleTaskSynced: false } : { googleCalSynced: false }),
+            ...(curEv.isTask
+              ? { googleTaskSynced: false, googleTaskSyncedBy: undefined }
+              : { googleCalSynced: false }),
           };
         }
       }
@@ -2272,7 +2300,7 @@ export const App: React.FC = () => {
         const safeAfterGcal = mergeCalendarStores(latestStoreRef.current, gcalRes.nextStore);
         const { finalStore: reconciledAfterGcal, hasInFlightLocalEdit } =
           reconcileInFlightLocalEdits(snapshotAtStart, latestStoreRef.current, safeAfterGcal);
-        if (hasInFlightLocalEdit) {
+        if (hasInFlightLocalEdit || gcalRes.needsMirrorFollowUp) {
           gcalSyncPendingRef.current = true;
         }
         let workingStore = reconciledAfterGcal;
@@ -2389,7 +2417,7 @@ export const App: React.FC = () => {
               latestStoreRef.current,
               mergedAfterGcal
             );
-            if (hasInFlightLocalEdit) {
+            if (hasInFlightLocalEdit || gcalRes.needsMirrorFollowUp) {
               gcalSyncPendingRef.current = true;
             }
             workingStore = reconciled;

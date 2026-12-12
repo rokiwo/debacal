@@ -116,8 +116,20 @@ export interface ScheduleEvent {
     partnerB?: string;
     shared?: string;
   };
-  googleTaskId?: string;      // Google Tasks (ToDoリスト) のタスクID
-  googleTaskListId?: string;  // Google Tasks のタスクリストID（既定: '@default'）
+  googleTaskId?: string;      // Google Tasks (ToDoリスト) のタスクID（後方互換用）
+  googleTaskListId?: string;  // Google Tasks のタスクリストID（後方互換用・既定: '@default'）
+  googleTaskIds?: {           // ゆうと用・さや用それぞれのGoogle Tasks内タスクID（買い物リスト双方向ミラー同期用）
+    partnerA?: string;
+    partnerB?: string;
+  };
+  googleTaskListIds?: {       // ゆうと用・さや用それぞれのGoogle TasksタスクリストID
+    partnerA?: string;
+    partnerB?: string;
+  };
+  googleTaskSyncedBy?: {      // パートナー別のGoogle Tasks同期済みフラグ
+    partnerA?: boolean;
+    partnerB?: boolean;
+  };
   googleTaskSynced?: boolean; // Google Tasks へ同期済みフラグ
   syncedFromGoogle?: boolean; // Googleカレンダー（またはGemini→Googleカレンダー）から自動取り込みされた予定フラグ
 
