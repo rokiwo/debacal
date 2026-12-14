@@ -2171,7 +2171,7 @@ export const App: React.FC = () => {
       }
     }
     for (const ev of Object.values(store.events)) {
-      if (ev.deletedAt) continue;
+      if (ev.deletedAt || ev.isTask) continue;
       // 🔒 個人限定予定・タスクは相手に見えないため相手の未確認件数に含めない
       if (getEffectivePrivateFor(ev)) continue;
       if (ev.createdBy === activePartner && (Date.parse(ev.updatedAt) || 0) > otherSeenMs) {
@@ -2188,7 +2188,7 @@ export const App: React.FC = () => {
     let count = 0;
 
     for (const ev of Object.values(store.events || {})) {
-      if (!ev || ev.deletedAt) continue;
+      if (!ev || ev.deletedAt || ev.isTask) continue;
       // 🔒 操作者限定プライベート予定＆個人タスク：他人の秘密予定・タスクは新着カウントにも含めない
       if (!isEventVisibleToPartner(ev, activePartner)) continue;
       if (ev.createdBy === otherId && (Date.parse(ev.updatedAt || ev.createdAt) || 0) > mySeenMs) {
@@ -2196,7 +2196,7 @@ export const App: React.FC = () => {
       }
     }
     for (const s of Object.values(store.shifts || {})) {
-      if (!s || s.deletedAt) continue;
+      if (!s || s.deletedAt || s.partnerId !== otherId) continue;
       if (s.createdBy === otherId && (Date.parse(s.updatedAt || s.createdAt) || 0) > mySeenMs) {
         count++;
       }
