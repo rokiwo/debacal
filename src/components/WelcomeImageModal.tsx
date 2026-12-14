@@ -490,12 +490,21 @@ export const WelcomeImageModal: React.FC<WelcomeImageModalProps> = ({
                                   🛒 {t.title}
                                 </span>
                               </div>
-                              {/* 2行目：個数（未指定は1個） */}
-                              <div className="w-full flex items-center">
-                                <span className="text-[10px] font-extrabold text-emerald-800 bg-emerald-100/80 px-1.5 py-0.2 rounded">
-                                  {t.memo?.trim() || '1個'}
-                                </span>
-                              </div>
+                              {/* 2行目：個数 ＆ 場所（記載がある場合のみ表示・未記載なら空欄） */}
+                              {(t.memo?.trim() || t.shoppingPlace?.trim()) && (
+                                <div className="w-full flex items-center gap-1 flex-wrap">
+                                  {t.memo?.trim() && (
+                                    <span className="text-[10px] font-extrabold text-emerald-800 bg-emerald-100/80 px-1.5 py-0.2 rounded">
+                                      🔢 {t.memo.trim()}
+                                    </span>
+                                  )}
+                                  {t.shoppingPlace?.trim() && (
+                                    <span className="text-[10px] font-extrabold text-sky-800 bg-sky-100/80 px-1.5 py-0.2 rounded">
+                                      📍 {t.shoppingPlace.trim()}
+                                    </span>
+                                  )}
+                                </div>
+                              )}
                               {/* 3行目：買う日 */}
                               <div className="w-full text-[10px] font-bold text-stone-600 flex items-center gap-1">
                                 {t.shoppingHasDate && t.date ? (

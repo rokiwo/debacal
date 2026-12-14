@@ -51,6 +51,7 @@ export const SearchModal: React.FC<SearchModalProps> = ({
           const haystack = [
             ev.title || '',
             ev.memo || '',
+            ev.shoppingPlace || '',
             ev.date || '',
             ev.isShoppingItem ? '買い物 買う' : ev.isTask ? 'タスク' : '予定',
           ]
@@ -295,9 +296,14 @@ export const SearchModal: React.FC<SearchModalProps> = ({
                       )}
                     </div>
 
-                    {ev.memo && (
-                      <div className="text-[10px] font-bold text-stone-400 truncate">
-                        {isShop ? `数量/メモ：${ev.memo}` : `📝 ${ev.memo}`}
+                    {(ev.memo || ev.shoppingPlace) && (
+                      <div className="text-[10px] font-bold text-stone-400 truncate flex items-center gap-2">
+                        {ev.memo && (
+                          <span>{isShop ? `🔢 ${ev.memo}` : `📝 ${ev.memo}`}</span>
+                        )}
+                        {isShop && ev.shoppingPlace && (
+                          <span className="text-sky-600">📍 {ev.shoppingPlace}</span>
+                        )}
                       </div>
                     )}
                   </div>

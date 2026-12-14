@@ -1393,23 +1393,105 @@ const NON_SHOPPING_ACTION_REGEX =
 const NATURAL_SHOPPING_ITEM_REGEX =
   /^(?:牛乳|ミルク|豆乳|低脂肪乳|卵|たまご|玉子|パン|食パン|ロールパン|菓子パン|お米|米|玄米|無洗米|もち米|納豆|豆腐|厚揚げ|油揚げ|こんにゃく|しらたき|ちくわ|かまぼこ|カニカマ|はんぺん|ヨーグルト|チーズ|スライスチーズ|ピザ用チーズ|バター|マーガリン|生クリーム|ハム|ベーコン|ウインナー|ソーセージ|豚肉|鶏肉|牛肉|ひき肉|合挽き肉|ミンチ|お肉|ささみ|むね肉|もも肉|豚バラ|豚こま|鮭|しゃけ|サバ|さば|マグロ|ぶり|お魚|刺身|えび|いか|タコ|しらす|明太子|たらこ|野菜|玉ねぎ|たまねぎ|にんじん|人参|じゃがいも|大根|キャベツ|レタス|白菜|ほうれん草|小松菜|水菜|ねぎ|ネギ|長ねぎ|青ねぎ|きゅうり|トマト|ミニトマト|ピーマン|パプリカ|なす|ナス|ブロッコリー|カリフラワー|アスパラ|もやし|豆苗|かいわれ|きのこ|しめじ|えのき|エリンギ|椎茸|しいたけ|まいたけ|なめこ|ごぼう|れんこん|さつまいも|里芋|長芋|山芋|かぼちゃ|コーン|アボカド|にんにく|しょうが|生姜|大葉|しそ|みょうが|果物|フルーツ|バナナ|りんご|みかん|オレンジ|いちご|ぶどう|キウイ|レモン|桃|梨|スイカ|水|お水|ミネラルウォーター|炭酸水|お茶|麦茶|緑茶|ほうじ茶|烏龍茶|紅茶|コーヒー|缶コーヒー|カフェオレ|ジュース|野菜ジュース|スポーツドリンク|ポカリ|アクエリアス|ヤクルト|ビール|チューハイ|ハイボール|お酒|ワイン|焼酎|日本酒|醤油|しょうゆ|みりん|料理酒|砂糖|塩|味噌|みそ|酢|お酢|ポン酢|めんつゆ|白だし|だしの素|ほんだし|コンソメ|鶏ガラスープ|ウェイパー|マヨネーズ|ケチャップ|ソース|ウスターソース|中濃ソース|お好みソース|オイスターソース|焼肉のタレ|ドレッシング|サラダ油|オリーブオイル|ごま油|ラー油|わさび|からし|こしょう|胡椒|塩こしょう|七味|一味|山椒|スパイス|小麦粉|薄力粉|強力粉|片栗粉|パン粉|お好み焼き粉|たこ焼き粉|天ぷら粉|ホットケーキミックス|カレールー|カレー粉|シチュールー|ハヤシライス|パスタ|スパゲッティ|マカロニ|うどん|そば|そうめん|ラーメン|焼きそば|カップ麺|カップラーメン|インスタントラーメン|春雨|ビーフン|餅|お餅|海苔|のり|味付け海苔|わかめ|乾燥わかめ|ひじき|昆布|かつお節|鰹節|ふりかけ|お茶漬け|ごま|すりごま|いりごま|梅干し|漬物|たくあん|キムチ|福神漬け|缶詰|ツナ缶|シーチキン|サバ缶|トマト缶|コーン缶|あずき|冷凍食品|冷凍餃子|冷凍うどん|アイス|アイスクリーム|お菓子|おやつ|チョコ|チョコレート|ポテチ|ポテトチップス|せんべい|クッキー|ビスケット|グミ|ガム|飴|キャンディ|ナッツ|ゼリー|プリン|ケーキ|ジャム|はちみつ|メープルシロップ|シリアル|フルグラ|オートミール|プロテイン|トイレットペーパー|ティッシュ|ボックスティッシュ|ポケットティッシュ|キッチンペーパー|ペーパータオル|ウェットティッシュ|おしりふき|除菌シート|洗剤|洗濯洗剤|食器用洗剤|おしゃれ着洗剤|食洗機用洗剤|柔軟剤|漂白剤|ワイドハイター|ハイター|オキシクリーン|カビキラー|お風呂洗剤|バスマジックリン|トイレ洗剤|トイレマジックリン|トイレスタンプ|クイックルワイパー|フローリングシート|コロコロ|粘着テープ|激落ちくん|メラミンスポンジ|スポンジ|たわし|ブラシ|ゴミ袋|ごみ袋|指定ゴミ袋|水切りネット|排水口ネット|三角コーナー|ラップ|サランラップ|クレラップ|アルミホイル|クッキングシート|ジップロック|フリーザーバッグ|アイラップ|ポリ袋|ビニール袋|レジ袋|割り箸|紙コップ|紙皿|ストロー|爪楊枝|お弁当カップ|シャンプー|リンス|コンディショナー|トリートメント|ヘアオイル|スタイリング剤|ワックス|ケープ|ボディソープ|石鹸|固形石鹸|ハンドソープ|キレイキレイ|洗顔|洗顔フォーム|クレンジング|メイク落とし|化粧水|乳液|美容液|オールインワン|フェイスパック|パック|クリーム|ハンドクリーム|ボディクリーム|ワセリン|リップ|リップクリーム|日焼け止め|制汗剤|デオドラント|汗拭きシート|入浴剤|バブ|きき湯|歯磨き粉|歯みがき粉|歯ブラシ|電動歯ブラシ替え|フロス|糸ようじ|歯間ブラシ|マウスウォッシュ|モンダミン|リステリン|綿棒|コットン|爪切り|毛抜き|カミソリ|替刃|シェービングフォーム|生理用品|ナプキン|おりものシート|タンポン|オムツ|おむつ|パンツおむつ|粉ミルク|液体ミルク|離乳食|ベビーフード|麦茶パック|マスク|不織布マスク|絆創膏|バンドエイド|キズパワーパッド|消毒液|マキロン|湿布|目薬|風邪薬|頭痛薬|ロキソニン|バファリン|イブ|胃薬|整腸剤|ビオフェルミン|のど飴|トローチ|体温計|消臭剤|芳香剤|ファブリーズ|リセッシュ|消臭力|防虫剤|ムシューダ|除湿剤|水とりぞうさん|虫除け|殺虫剤|ゴキジェット|蚊取り線香|カイロ|ホッカイロ|貼るカイロ|保冷剤|電池|乾電池|単1電池|単2電池|単3電池|単4電池|ボタン電池|電球|LED電球|蛍光灯|延長コード|充電ケーブル|猫砂|キャットフード|ちゅーる|ドッグフード|ペットシーツ|コピー用紙|ノート|ボールペン|シャーペン|消しゴム|のり|セロハンテープ|ガムテープ|養生テープ|瞬間接着剤|封筒|切手)$/;
 
+// よくある買い物場所・お店辞書（Gemini音声入力や手入力から「場所」を自動認識）
+const KNOWN_SHOPPING_PLACE_CORE =
+  'イオン|イオンスタイル|マックスバリュ|イトーヨーカドー|ヨーカドー|西友|ライフ|サミット|オーケー|OKストア|ロピア|ヤオコー|マルエツ|いなげや|ベルク|バロー|平和堂|アピタ|ピアゴ|ユニー|コープ|生協|業務スーパー|業スー|コストコ|カルディ|成城石井|ドンキ|ドン・キホーテ|トライアル|ラ・ムー|コスモス|ウエルシア|ウェルシア|マツキヨ|マツモトキヨシ|スギ薬局|ツルハ|サンドラッグ|ココカラファイン|クリエイト|カワチ|薬王堂|ゲンキー|ドラッグストア|ドラスト|薬局|ダイソー|セリア|キャンドゥ|ワッツ|100均|百均|スリコ|3COINS|ニトリ|カインズ|コーナン|コメリ|ビバホーム|ジョイフル本田|ホームセンター|ホムセン|無印|無印良品|ユニクロ|GU|しまむら|西松屋|アカチャンホンポ|バースデイ|トイザらス|ヨドバシ|ビックカメラ|ヤマダ電機|ケーズデンキ|エディオン|セブン|セブンイレブン|ファミマ|ファミリーマート|ローソン|ミニストップ|コンビニ|スーパー|八百屋|魚屋|肉屋|パン屋|ベーカリー|道の駅|デパート|百貨店|モール|ららぽーと|Amazon|アマゾン|楽天|楽天市場|Qoo10|ネット|通販';
+const KNOWN_SHOPPING_PLACE_EXACT = new RegExp(`^(?:${KNOWN_SHOPPING_PLACE_CORE})$`, 'i');
+const KNOWN_SHOPPING_PLACE_PREFIX = new RegExp(
+  `^(${KNOWN_SHOPPING_PLACE_CORE})(?:で|にて)?[\\s　・、]+(.+)$`,
+  'i'
+);
+const KNOWN_SHOPPING_PLACE_SUFFIX = new RegExp(
+  `^(.+?)[\\s　・、]+(${KNOWN_SHOPPING_PLACE_CORE})(?:で|にて)?$`,
+  'i'
+);
+const NON_PLACE_DE_PREFIX = /^(?:急ぎ|至急|あと|後|みんな|2人|二人|ふたり|これ|それ|あれ|ここ|そこ|自分|ひとり|1人|一人|ついで|ついでに|なるべく|できれ|現金|カード|ペイペイ|PayPay)$/i;
+
 /**
- * 買い物アイテムの文字列から数量・単位・詰め替え等を自動分離する
- * 例: "牛乳2個" -> { title: "牛乳", quantity: "2個" }
- * 例: "ティッシュ 2箱" -> { title: "ティッシュ", quantity: "2箱" }
- * 例: "シャンプー 詰め替え 2個" -> { title: "シャンプー", quantity: "詰め替え 2個" }
- * 例: "牛乳×2" -> { title: "牛乳", quantity: "2個" }
+ * 買い物アイテムの文字列から「商品名」「個数・数量」「買う場所（お店）」を自動分離する
+ * 例: "イオンで牛乳2本" -> { title: "牛乳", quantity: "2本", place: "イオン" }
+ * 例: "牛乳 2本（業務スーパー）" -> { title: "牛乳", quantity: "2本", place: "業務スーパー" }
+ * 例: "ティッシュ 5箱 ドラッグストア" -> { title: "ティッシュ", quantity: "5箱", place: "ドラッグストア" }
+ * 例: "牛乳" -> { title: "牛乳", quantity: undefined, place: undefined }
  */
 export function splitShoppingTitleAndQuantity(rawTitle: string): {
   title: string;
   quantity?: string;
+  place?: string;
 } {
   let working = (rawTitle || '')
     .trim()
     .replace(/[０-９]/g, (ch) => String.fromCharCode(ch.charCodeAt(0) - 0xfee0));
   if (!working) return { title: '' };
 
+  let place: string | undefined;
   const noteParts: string[] = [];
+
+  // 0a. 末尾または途中の「@お店」「場所:お店」「お店:お店」「📍お店」
+  const explicitPlaceMatch = working.match(
+    /(?:^|\s)(?:📍|@|＠|場所[:：]|お店[:：]|店[:：])\s*([^\s、,，()（）]+)\s*$/
+  );
+  if (explicitPlaceMatch && explicitPlaceMatch[1]) {
+    place = explicitPlaceMatch[1].trim();
+    working = working.slice(0, explicitPlaceMatch.index).trim();
+  }
+
+  // 0b. 末尾の括弧内が場所・お店名（例: "牛乳 2本（イオン）", "洗剤 (ドラッグストア)"）
+  if (!place) {
+    const parenPlaceMatch = working.match(/^(.+?)\s*[\(（]([^)）]{1,18})[\)）]\s*$/);
+    if (parenPlaceMatch && parenPlaceMatch[1].trim()) {
+      const inside = parenPlaceMatch[2].trim().replace(/^(?:場所|お店|店)[:：]\s*/, '').replace(/で$/, '');
+      if (
+        KNOWN_SHOPPING_PLACE_EXACT.test(inside) ||
+        /^(?:場所|お店|店)[:：]/.test(parenPlaceMatch[2].trim())
+      ) {
+        place = inside;
+        working = parenPlaceMatch[1].trim();
+      }
+    }
+  }
+
+  // 0c. 先頭の「〇〇で△△」（例: "イオンで牛乳2本", "業務スーパーで鶏むね肉 2kg", "駅前の薬局でマスク"）
+  if (!place) {
+    const dePrefixMatch = working.match(/^([^\s、,，]{2,16}?)で\s*(.+)$/);
+    if (
+      dePrefixMatch &&
+      dePrefixMatch[1].trim() &&
+      dePrefixMatch[2].trim().length >= 1 &&
+      !NON_PLACE_DE_PREFIX.test(dePrefixMatch[1].trim())
+    ) {
+      place = dePrefixMatch[1].trim();
+      working = dePrefixMatch[2].trim();
+    }
+  }
+
+  // 0d. 末尾の「〇〇で」（例: "牛乳 2本 イオンで"）
+  if (!place) {
+    const deSuffixMatch = working.match(/^(.+?)\s+([^\s、,，]{2,16}?)で$/);
+    if (
+      deSuffixMatch &&
+      deSuffixMatch[1].trim() &&
+      !NON_PLACE_DE_PREFIX.test(deSuffixMatch[2].trim())
+    ) {
+      place = deSuffixMatch[2].trim();
+      working = deSuffixMatch[1].trim();
+    }
+  }
+
+  // 0e. 既知のお店名が先頭または末尾にスペース区切りで付いている場合（例: "コストコ キッチンペーパー 1パック", "牛乳 2本 イオン"）
+  if (!place) {
+    const knownPrefix = working.match(KNOWN_SHOPPING_PLACE_PREFIX);
+    if (knownPrefix && knownPrefix[2].trim()) {
+      place = knownPrefix[1].trim();
+      working = knownPrefix[2].trim();
+    } else {
+      const knownSuffix = working.match(KNOWN_SHOPPING_PLACE_SUFFIX);
+      if (knownSuffix && knownSuffix[1].trim()) {
+        place = knownSuffix[2].trim();
+        working = knownSuffix[1].trim();
+      }
+    }
+  }
 
   // 1. 末尾の「×2」「x3」形式
   const mulMatch = working.match(/^(.+?)\s*[×xX＊*]\s*(\d+)$/);
@@ -1435,19 +1517,67 @@ export function splitShoppingTitleAndQuantity(rawTitle: string): {
     noteParts.unshift(variantMatch[2]);
   }
 
+  // 4. 数量を外したあとに末尾に残った既知のお店名（例: "牛乳 イオン 2本" → 数量分離後に "牛乳 イオン"）
+  if (!place) {
+    const knownSuffixAfterQty = working.match(KNOWN_SHOPPING_PLACE_SUFFIX);
+    if (knownSuffixAfterQty && knownSuffixAfterQty[1].trim()) {
+      place = knownSuffixAfterQty[2].trim();
+      working = knownSuffixAfterQty[1].trim();
+    }
+  }
+
   return {
     title: working || rawTitle.trim(),
     quantity: noteParts.length > 0 ? noteParts.join(' ') : undefined,
+    ...(place ? { place } : {}),
+  };
+}
+
+function extractPlaceFromShoppingMemo(rawMemo?: string): {
+  memo?: string;
+  place?: string;
+} {
+  if (!rawMemo) return { memo: undefined, place: undefined };
+  let foundPlace: string | undefined;
+  const keptLines: string[] = [];
+
+  for (const rawLine of rawMemo.split(/\r?\n/)) {
+    const line = rawLine.trim();
+    if (!line) continue;
+    const tagMatch = line.match(/^(?:📍\s*|(?:場所|お店|店)\s*[:：]\s*|\[PAIRCAL_PLACE:)(.+?)\]?$/i);
+    if (tagMatch && tagMatch[1]?.trim()) {
+      if (!foundPlace) foundPlace = tagMatch[1].trim();
+      continue;
+    }
+    if (!foundPlace && KNOWN_SHOPPING_PLACE_EXACT.test(line.replace(/で$/, ''))) {
+      foundPlace = line.replace(/で$/, '');
+      continue;
+    }
+    keptLines.push(line);
+  }
+
+  return {
+    memo: keptLines.join('\n').trim() || undefined,
+    place: foundPlace,
   };
 }
 
 export function isNaturalShoppingItemTitle(rawTitle: string): boolean {
   const s = (rawTitle || '').trim();
-  if (!s || s.length > 28) return false;
+  if (!s || s.length > 36) return false;
   if (NON_SHOPPING_ACTION_REGEX.test(s)) return false;
 
-  // 数量・単位・補足（例: "牛乳 2本", "卵 1パック", "シャンプー 詰め替え", "お米 5kg"）を除いたコア品名で判定
-  const stripped = s
+  // 場所・数量・単位・補足（例: "イオンで牛乳 2本", "卵 1パック", "シャンプー 詰め替え", "お米 5kg"）を除いたコア品名で判定
+  const splitRes = splitShoppingTitleAndQuantity(s);
+  // 既知のスーパー・ドラッグストア・100均・ホームセンター等の店舗名が付いている場合は珍しい品名でも自動で買い物判定
+  if (
+    splitRes.place &&
+    KNOWN_SHOPPING_PLACE_EXACT.test(splitRes.place) &&
+    (splitRes.title || '').trim().length >= 1
+  ) {
+    return true;
+  }
+  const stripped = (splitRes.title || s)
     .replace(/[\(（][^)）]*[\)）]/g, '')
     .replace(/(?:\s+|×|x|X)*(?:\d+|[一二三四五六七八九十]+)\s*(?:個|本|袋|箱|パック|玉|束|枚|組|セット|缶|瓶|丁|切れ|g|kg|ml|L|リットル)$/i, '')
     .replace(/\s*(?:詰め替え(?:用)?|詰替(?:用)?|つめかえ(?:用)?|本体|大容量|特大|大|小|徳用)$/i, '')
@@ -1464,22 +1594,25 @@ export function isNaturalShoppingItemTitle(rawTitle: string): boolean {
 
 /**
  * Google Tasks (ToDoリスト) または Googleカレンダー（Gemini音声入力等）から届いたタイトル・メモ・リスト名が
- * 「🛒買い物タスク」項目かどうかを自動判定し、プレフィックスを除去した品名を返す。
- * - Google Tasks 側（allowNaturalDictionary: true）ではキーワード無しの「牛乳」「ティッシュ」等も自動認識！
+ * 「🛒買い物タスク」項目かどうかを自動判定し、プレフィックス・個数・場所を分離して返す。
+ * - Google Tasks 側（allowNaturalDictionary: true）ではキーワード無しの「牛乳」「イオンで牛乳2本」等も自動認識！
  */
 export function detectShoppingItemFromRemote(
   rawTitle?: string | null,
   rawMemo?: string | null,
   options?: { allowNaturalDictionary?: boolean; taskListTitle?: string | null }
-): { isShopping: boolean; cleanTitle: string; cleanMemo?: string } {
+): { isShopping: boolean; cleanTitle: string; cleanMemo?: string; cleanPlace?: string } {
   const trimmedTitle = (rawTitle || '').trim();
   const trimmedMemo = (rawMemo || '').trim();
   const listTitle = (options?.taskListTitle || '').trim();
-  const cleanMemo =
+  const strippedMemoRaw =
     trimmedMemo
       .replace(/\n?\[PAIRCAL_SHOPPING:[^\]]*\]/g, '')
       .replace(/(?:^|\s)#買い物(?:リスト)?(?=\s|$)/g, '')
       .trim() || undefined;
+  const memoExtracted = extractPlaceFromShoppingMemo(strippedMemoRaw);
+  const cleanMemo = memoExtracted.memo;
+  let cleanPlace = memoExtracted.place;
 
   const hasMemoTag =
     /\[PAIRCAL_SHOPPING:/i.test(trimmedMemo) ||
@@ -1539,6 +1672,9 @@ export function detectShoppingItemFromRemote(
   if (isShopping) {
     const split = splitShoppingTitleAndQuantity(finalTitle);
     if (split.title) finalTitle = split.title;
+    if (split.place && !cleanPlace) {
+      cleanPlace = split.place;
+    }
     if (split.quantity) {
       if (!finalMemo) {
         finalMemo = split.quantity;
@@ -1552,6 +1688,7 @@ export function detectShoppingItemFromRemote(
     isShopping,
     cleanTitle: finalTitle,
     cleanMemo: finalMemo,
+    ...(cleanPlace ? { cleanPlace } : {}),
   };
 }
 
@@ -2093,9 +2230,13 @@ export async function syncWithGoogleCalendar(
                 ? rawTitle
                 : `🛒 ${rawTitle}`
               : rawTitle;
-            const baseMemo = (ev.memo || '').replace(/\n?\[PAIRCAL_SHOPPING:[^\]]*\]/g, '').trim();
+            const baseMemo = (ev.memo || '')
+              .replace(/\n?\[PAIRCAL_SHOPPING:[^\]]*\]/g, '')
+              .replace(/\n?📍\s*[^\n]+/g, '')
+              .trim();
+            const placeLine = isShop && ev.shoppingPlace?.trim() ? `📍 ${ev.shoppingPlace.trim()}` : '';
             const pushedMemo = isShop
-              ? [baseMemo, SHOPPING_MEMO_TAG].filter(Boolean).join('\n')
+              ? [baseMemo, placeLine, SHOPPING_MEMO_TAG].filter(Boolean).join('\n')
               : baseMemo || undefined;
             const pushedDate = isShop
               ? ev.shoppingHasDate
@@ -2762,6 +2903,7 @@ export async function syncWithGoogleCalendar(
           ? shopTaskDet.cleanTitle
           : (remTask.title || '').trim() || '(無題のタスク)';
         const cleanTaskMemo = isShoppingTask ? shopTaskDet.cleanMemo : remTask.memo || undefined;
+        const cleanTaskPlace = isShoppingTask ? shopTaskDet.cleanPlace : undefined;
         const nextTaskCompleted = Boolean(remTask.isCompleted);
 
         if (matchedLocal) {
@@ -2787,7 +2929,8 @@ export async function syncWithGoogleCalendar(
             matchedLocal.title !== cleanTaskTitle ||
             Boolean(matchedLocal.isCompleted) !== nextTaskCompleted ||
             prevEffectiveDate !== remEffectiveDate ||
-            (matchedLocal.memo || '') !== (cleanTaskMemo || '');
+            (matchedLocal.memo || '') !== (cleanTaskMemo || '') ||
+            (isShoppingTask && (matchedLocal.shoppingPlace || '') !== (cleanTaskPlace || ''));
 
           const wasPushedNow = pushedTaskIdsNow.has(matchedLocal.id);
           const syncedForThis = isTaskSyncedForTarget(matchedLocal, tKey);
@@ -2821,6 +2964,7 @@ export async function syncWithGoogleCalendar(
               ...(isShoppingTask
                 ? {
                     isShoppingItem: true,
+                    shoppingPlace: cleanTaskPlace,
                     shoppingHasDate: nextShoppingHasDate,
                     categoryId: 'shared',
                     privateFor: undefined,
@@ -2908,7 +3052,11 @@ export async function syncWithGoogleCalendar(
             memo: cleanTaskMemo,
             isTask: true,
             ...(isShoppingTask
-              ? { isShoppingItem: true, shoppingHasDate: Boolean(remTask.date) }
+              ? {
+                  isShoppingItem: true,
+                  ...(cleanTaskPlace ? { shoppingPlace: cleanTaskPlace } : {}),
+                  shoppingHasDate: Boolean(remTask.date),
+                }
               : {}),
             isCompleted: nextTaskCompleted,
             notifyTarget: isShoppingTask ? 'both' : target.defaultCreator,

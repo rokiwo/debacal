@@ -260,7 +260,9 @@ export const TaskManagerModal: React.FC<TaskManagerModalProps> = ({
 
     const nowIso = new Date().toISOString();
     const isShop = newTaskIsShopping;
-    const splitRes = isShop ? splitShoppingTitleAndQuantity(newTitle.trim()) : { title: newTitle.trim(), quantity: undefined };
+    const splitRes = isShop
+      ? splitShoppingTitleAndQuantity(newTitle.trim())
+      : { title: newTitle.trim(), quantity: undefined, place: undefined };
     const finalTitle = splitRes.title || newTitle.trim();
     const finalMemo = [splitRes.quantity, newMemo.trim()].filter(Boolean).join(' / ') || undefined;
     const targetDate = isShop && !newShoppingHasDate ? todayStr : selectedTaskDate;
@@ -274,7 +276,13 @@ export const TaskManagerModal: React.FC<TaskManagerModalProps> = ({
       startTime: isShop ? undefined : newTime || undefined,
       memo: finalMemo,
       isTask: true,
-      ...(isShop ? { isShoppingItem: true, shoppingHasDate: newShoppingHasDate } : {}),
+      ...(isShop
+        ? {
+            isShoppingItem: true,
+            ...(splitRes.place ? { shoppingPlace: splitRes.place } : {}),
+            shoppingHasDate: newShoppingHasDate,
+          }
+        : {}),
       isCompleted: false,
       notifyTarget: isShop ? 'both' : activePartner,
       privateFor: isShop ? undefined : activePartner,
@@ -520,12 +528,21 @@ export const TaskManagerModal: React.FC<TaskManagerModalProps> = ({
                       🛒 {t.title}
                     </span>
                   </div>
-                  {/* 2行目：個数（未指定は1個） */}
-                  <div className="w-full flex items-center">
-                    <span className="text-[10px] px-1.5 py-0.2 rounded-md bg-emerald-100/80 text-emerald-900 font-extrabold">
-                      {t.memo?.trim() || '1個'}
-                    </span>
-                  </div>
+                  {/* 2行目：個数 ＆ 場所（記載がある場合のみ表示・未記載なら空欄） */}
+                  {(t.memo?.trim() || t.shoppingPlace?.trim()) && (
+                    <div className="w-full flex items-center gap-1 flex-wrap">
+                      {t.memo?.trim() && (
+                        <span className="text-[10px] px-1.5 py-0.2 rounded-md bg-emerald-100/80 text-emerald-900 font-extrabold">
+                          🔢 {t.memo.trim()}
+                        </span>
+                      )}
+                      {t.shoppingPlace?.trim() && (
+                        <span className="text-[10px] px-1.5 py-0.2 rounded-md bg-sky-100/80 text-sky-900 font-extrabold">
+                          📍 {t.shoppingPlace.trim()}
+                        </span>
+                      )}
+                    </div>
+                  )}
                   {/* 3行目：買う日 */}
                   <div className="w-full text-[10px] font-bold text-stone-600 flex items-center gap-1.5">
                     {t.shoppingHasDate && t.date ? (

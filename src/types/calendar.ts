@@ -105,6 +105,7 @@ export interface ScheduleEvent {
   isTask?: boolean;           // true の場合はタスク（ToDoチェック付き）として扱う
   isShoppingItem?: boolean;   // true の場合は🛒買い物リスト項目として扱う（夫婦共有＆Googleタスク双方向連携）
   shoppingCategory?: 'food' | 'daily' | 'other'; // 買い物カテゴリ（食材 / 日用品 / ほしい物・その他）
+  shoppingPlace?: string;     // 買う場所・お店（任意：未記載なら空欄）
   shoppingHasDate?: boolean;  // true の場合のみGoogleタスクに買う日(due)を設定する（未設定・falseなら日付なしで登録）
   isCompleted?: boolean;      // タスク・買い物の完了（購入済み）チェック状態
   notifyTarget?: NotifyTarget; // 通知を送る対象（'partnerA'=夫の端末のみ, 'partnerB'=妻の端末のみ, 'both'=両方）

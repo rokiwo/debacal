@@ -73,11 +73,13 @@ export const ShoppingListModal: React.FC<ShoppingListModalProps> = ({
 }) => {
   const [inputTitle, setInputTitle] = useState('');
   const [inputMemo, setInputMemo] = useState('');
+  const [inputPlace, setInputPlace] = useState('');
   const [inputDate, setInputDate] = useState('');
   const [isListening, setIsListening] = useState(false);
   const [editingId, setEditingId] = useState<string | null>(null);
   const [editTitle, setEditTitle] = useState('');
   const [editMemo, setEditMemo] = useState('');
+  const [editPlace, setEditPlace] = useState('');
   const [editDate, setEditDate] = useState('');
 
   const recognitionRef = useRef<any>(null);
@@ -110,7 +112,8 @@ export const ShoppingListModal: React.FC<ShoppingListModalProps> = ({
   const handleAddItemsFromText = (
     rawText: string,
     memoText = '',
-    buyDateStr = ''
+    buyDateStr = '',
+    placeText = ''
   ) => {
     const cleaned = rawText
       .replace(/^(?:買い物(?:リスト)?|買う(?:もの)?|購入)[:：\s・]*/i, '')
@@ -135,7 +138,8 @@ export const ShoppingListModal: React.FC<ShoppingListModalProps> = ({
       const splitRes = splitShoppingTitleAndQuantity(parts[i]);
       const itemTitle = splitRes.title || parts[i];
       const mergedMemo = [splitRes.quantity, memoText.trim()].filter(Boolean).join(' / ');
-      // すでに購入済み履歴に同じ名前のものがあれば未購入に戻して再利用（登録者と個数は今回の入力で上書き）
+      const mergedPlace = placeText.trim() || splitRes.place || undefined;
+      // すでに購入済み履歴に同じ名前のものがあれば未購入に戻して再利用（登録者・個数・場所は今回の入力で上書き）
       const existingBought = shoppingItems.find(
         (it) => it.isCompleted && it.title.trim().toLowerCase() === itemTitle.toLowerCase()
       );
@@ -146,24 +150,27 @@ export const ShoppingListModal: React.FC<ShoppingListModalProps> = ({
           date: effectiveDate,
           shoppingHasDate: hasBuyDate,
           memo: mergedMemo || undefined,
+          shoppingPlace: mergedPlace,
           createdBy: activePartner,
           updatedAt: nowIso,
         });
         continue;
       }
 
-      // すでに未購入リストに同名がある場合はスキップ
+      // すでに未購入リストに同名がある場合はスキップ（個数・場所・日付に指定があれば追記更新）
       const existingUnbought = shoppingItems.find(
         (it) => !it.isCompleted && it.title.trim().toLowerCase() === itemTitle.toLowerCase()
       );
       if (existingUnbought) {
         if (
           (mergedMemo && existingUnbought.memo !== mergedMemo) ||
+          (mergedPlace && existingUnbought.shoppingPlace !== mergedPlace) ||
           hasBuyDate
         ) {
           toSave.push({
             ...existingUnbought,
             ...(mergedMemo ? { memo: mergedMemo } : {}),
+            ...(mergedPlace ? { shoppingPlace: mergedPlace } : {}),
             ...(hasBuyDate ? { date: effectiveDate, shoppingHasDate: true } : {}),
             updatedAt: nowIso,
           });
@@ -179,6 +186,7 @@ export const ShoppingListModal: React.FC<ShoppingListModalProps> = ({
         color: '#10B981',
         isAllDay: true,
         memo: mergedMemo || undefined,
+        shoppingPlace: mergedPlace,
         isTask: true,
         isShoppingItem: true,
         shoppingHasDate: hasBuyDate,
@@ -200,9 +208,10 @@ export const ShoppingListModal: React.FC<ShoppingListModalProps> = ({
   const handleSubmitForm = (e: React.FormEvent) => {
     e.preventDefault();
     if (!inputTitle.trim()) return;
-    handleAddItemsFromText(inputTitle, inputMemo, inputDate);
+    handleAddItemsFromText(inputTitle, inputMemo, inputDate, inputPlace);
     setInputTitle('');
     setInputMemo('');
+    setInputPlace('');
     setInputDate('');
   };
 
@@ -265,6 +274,7 @@ export const ShoppingListModal: React.FC<ShoppingListModalProps> = ({
     setEditingId(item.id);
     setEditTitle(item.title);
     setEditMemo(item.memo || '');
+    setEditPlace(item.shoppingPlace || '');
     setEditDate(item.shoppingHasDate ? item.date : '');
   };
 
@@ -275,6 +285,7 @@ export const ShoppingListModal: React.FC<ShoppingListModalProps> = ({
       ...item,
       title: editTitle.trim(),
       memo: editMemo.trim() || undefined,
+      shoppingPlace: editPlace.trim() || undefined,
       date: hasBuyDate ? editDate.trim() : item.date || getLocalTodayStr(),
       shoppingHasDate: hasBuyDate,
       updatedAt: new Date().toISOString(),
@@ -382,14 +393,24 @@ export const ShoppingListModal: React.FC<ShoppingListModalProps> = ({
               </button>
             </div>
 
-            <div className="flex flex-wrap items-center gap-1.5">
+            <div className="grid grid-cols-2 gap-1.5">
               <input
                 type="text"
                 value={inputMemo}
                 onChange={(e) => setInputMemo(e.target.value)}
-                placeholder="メモ・数量・お店（任意：例 2本、業スー）"
-                className="flex-1 min-w-[160px] px-3 py-1.5 rounded-xl border border-stone-200/80 bg-stone-50/70 text-[11px] text-stone-700 focus:outline-none focus:border-emerald-300"
+                placeholder="個数・メモ（空欄OK：例 2本）"
+                className="w-full px-3 py-1.5 rounded-xl border border-stone-200/80 bg-stone-50/70 text-[11px] text-stone-700 focus:outline-none focus:border-emerald-300"
               />
+              <input
+                type="text"
+                value={inputPlace}
+                onChange={(e) => setInputPlace(e.target.value)}
+                placeholder="📍 場所（空欄OK：例 イオン）"
+                className="w-full px-3 py-1.5 rounded-xl border border-stone-200/80 bg-stone-50/70 text-[11px] text-stone-700 focus:outline-none focus:border-emerald-300"
+              />
+            </div>
+
+            <div className="flex flex-wrap items-center gap-1.5">
               <div className="flex items-center gap-1 bg-stone-50/80 border border-stone-200/80 rounded-xl px-2 py-1">
                 <span className="text-[10px] font-bold text-stone-500 whitespace-nowrap">
                   📅 買う日(任意):
@@ -462,10 +483,12 @@ export const ShoppingListModal: React.FC<ShoppingListModalProps> = ({
                 <div className="p-2 rounded-xl bg-white border border-emerald-200 font-extrabold text-emerald-900 text-[11px]">
                   🗣️「ToDoリストに牛乳を追加して」
                   <br />
-                  🗣️「ティッシュ 2箱をToDoに追加して」
+                  🗣️「イオンで牛乳 2本をToDoに追加して」
+                  <br />
+                  🗣️「ティッシュ 5箱 ドラッグストアをToDoに追加して」
                 </div>
                 <p className="text-[10px] text-stone-500">
-                  ※食品・日用品などはキーワード無しで自動判別して買い物タスク（夫婦共有）に入ります！珍しい品名の場合は「買う 〇〇」と言うか、タスク画面の🛒ボタンで1タップ切替できます。
+                  ※個数・場所が入っていれば自動で振り分け、記載がなければ空欄で登録されます。食品・日用品はキーワード無しで自動判別して買い物タスク（夫婦共有）に入ります！
                 </p>
               </div>
             </details>
@@ -513,13 +536,22 @@ export const ShoppingListModal: React.FC<ShoppingListModalProps> = ({
                           onChange={(e) => setEditTitle(e.target.value)}
                           className="w-full px-2.5 py-1.5 rounded-xl border border-stone-200 font-bold text-xs"
                         />
-                        <input
-                          type="text"
-                          value={editMemo}
-                          onChange={(e) => setEditMemo(e.target.value)}
-                          placeholder="メモ・数量"
-                          className="w-full px-2.5 py-1.5 rounded-xl border border-stone-200 text-[11px]"
-                        />
+                        <div className="grid grid-cols-2 gap-1.5">
+                          <input
+                            type="text"
+                            value={editMemo}
+                            onChange={(e) => setEditMemo(e.target.value)}
+                            placeholder="個数・メモ（空欄OK）"
+                            className="w-full px-2.5 py-1.5 rounded-xl border border-stone-200 text-[11px]"
+                          />
+                          <input
+                            type="text"
+                            value={editPlace}
+                            onChange={(e) => setEditPlace(e.target.value)}
+                            placeholder="📍 買う場所（空欄OK）"
+                            className="w-full px-2.5 py-1.5 rounded-xl border border-stone-200 text-[11px]"
+                          />
+                        </div>
                         <div className="flex items-center justify-between gap-2 bg-stone-50 rounded-xl px-2.5 py-1.5 border border-stone-200">
                           <span className="text-[11px] font-bold text-stone-600">
                             📅 買う日（未指定ならGoogleタスクも日付なし）:
@@ -585,12 +617,21 @@ export const ShoppingListModal: React.FC<ShoppingListModalProps> = ({
                               {item.title}
                             </span>
                           </div>
-                          {/* 2行目：個数（未指定は1個） */}
-                          <div className="w-full flex items-center">
-                            <span className="px-1.5 py-0.5 rounded-md text-[10px] font-extrabold bg-emerald-50 text-emerald-800 border border-emerald-200/70">
-                              {item.memo?.trim() || '1個'}
-                            </span>
-                          </div>
+                          {/* 2行目：個数 ＆ 買う場所（記載がある場合のみ表示・未記載なら空欄） */}
+                          {(item.memo?.trim() || item.shoppingPlace?.trim()) && (
+                            <div className="w-full flex items-center gap-1.5 flex-wrap">
+                              {item.memo?.trim() && (
+                                <span className="px-1.5 py-0.5 rounded-md text-[10px] font-extrabold bg-emerald-50 text-emerald-800 border border-emerald-200/70">
+                                  🔢 {item.memo.trim()}
+                                </span>
+                              )}
+                              {item.shoppingPlace?.trim() && (
+                                <span className="px-1.5 py-0.5 rounded-md text-[10px] font-extrabold bg-sky-50 text-sky-800 border border-sky-200/80">
+                                  📍 {item.shoppingPlace.trim()}
+                                </span>
+                              )}
+                            </div>
+                          )}
                           {/* 3行目：買う日 */}
                           <div className="w-full text-[11px] font-bold text-stone-600 flex items-center gap-1">
                             {item.shoppingHasDate && item.date ? (
