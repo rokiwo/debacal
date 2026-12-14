@@ -2683,7 +2683,7 @@ export async function syncWithGoogleCalendar(
             (taskRef.googleTaskListId && prevListId !== taskRef.googleTaskListId) ||
             !wasSynced
           ) {
-            const hadDifferentId = Boolean(prevTaskId) && prevTaskId !== taskRef.googleTaskId;
+            const hadIdChange = prevTaskId !== taskRef.googleTaskId;
             taskIds[tKey] = taskRef.googleTaskId;
             if (taskRef.googleTaskListId) {
               taskListIds[tKey] = taskRef.googleTaskListId;
@@ -2702,7 +2702,7 @@ export async function syncWithGoogleCalendar(
                 localTask.googleTaskListId,
               googleTaskIds: taskIds,
               googleTaskListIds: Object.keys(taskListIds).length > 0 ? taskListIds : undefined,
-              ...(hadDifferentId ? { updatedAt: idBumpIso } : {}),
+              ...(hadIdChange ? { updatedAt: idBumpIso } : {}),
             };
             totalPushed++;
           }
@@ -2726,10 +2726,11 @@ export async function syncWithGoogleCalendar(
             (Boolean(e.isShoppingItem) || getEffectivePrivateFor(e) === target.defaultCreator)
         );
         // 2) [PAIRCAL_ID:...] による突合（繰り返しタスク別インスタンス除外）
+        let isDifferentRecurringInstance = false;
         if (!matchedLocal && remTask.paircalId && nextEvents[remTask.paircalId]) {
           const candidate = nextEvents[remTask.paircalId];
           const candTaskIdForThis = getTaskGoogleIdForTarget(candidate, tKey);
-          const isDifferentRecurringInstance =
+          isDifferentRecurringInstance =
             Boolean(candTaskIdForThis) &&
             candTaskIdForThis !== remTask.googleTaskId &&
             (Boolean(candidate.isCompleted) !== Boolean(remTask.isCompleted) ||
@@ -2738,9 +2739,9 @@ export async function syncWithGoogleCalendar(
             matchedLocal = candidate;
           }
         }
-        // 3) 共有買い物の重複防止：相手側で登録済みの同名買い物タスクにこのパートナー側IDが未紐付けなら統合
-        if (!matchedLocal && shopTaskDet.isShopping && !remTask.paircalId) {
-          const normalizedTitle = shopTaskDet.cleanTitle.trim().toLowerCase();
+        // 3) 共有買い物の重複防止：同名買い物タスクにこのパートナー側IDが未紐付けなら paircalId の有無を問わず必ず統合
+        if (!matchedLocal && shopTaskDet.isShopping) {
+          const normalizedTitle = shopTaskDet.cleanTitle.replace(/^🛒\s*/, '').trim().toLowerCase();
           if (normalizedTitle) {
             matchedLocal = Object.values(nextEvents).find(
               (e) =>
@@ -2748,8 +2749,9 @@ export async function syncWithGoogleCalendar(
                 !e.deletedAt &&
                 Boolean(e.isShoppingItem) &&
                 !e.privateFor &&
+                Boolean(e.isCompleted) === Boolean(remTask.isCompleted) &&
                 !getTaskGoogleIdForTarget(e, tKey) &&
-                e.title.trim().toLowerCase() === normalizedTitle
+                e.title.replace(/^🛒\s*/, '').trim().toLowerCase() === normalizedTitle
             );
           }
         }
@@ -2862,7 +2864,14 @@ export async function syncWithGoogleCalendar(
           }
         } else {
           const safeHash = stableGoogleIdKey(remTask.googleTaskId);
-          const newId = `gtask_${target.key}_${safeHash}`;
+          // 既に [PAIRCAL_ID:...] が付いているタスクは、別端末のGist同期より先にGoogle同期しても
+          // 絶対に別ID（gtask_...）へ分裂させず、元の paircalId のまま取り込む（ピンポン増殖の完全防止）
+          const hasExistingPaircalOrigin = Boolean(
+            remTask.paircalId && !isDifferentRecurringInstance
+          );
+          const newId = hasExistingPaircalOrigin
+            ? remTask.paircalId!
+            : `gtask_${target.key}_${safeHash}`;
           if (nextEvents[newId]?.deletedAt) continue;
 
           const taskCatId = isShoppingTask ? 'shared' : target.defaultCreator;
@@ -2874,11 +2883,18 @@ export async function syncWithGoogleCalendar(
           };
           const initTaskListIds: { partnerA?: string; partnerB?: string } | undefined =
             remTask.googleTaskListId ? { [tKey]: remTask.googleTaskListId } : undefined;
+          // 既にPairCal由来のIDがある場合は相手端末が既にプッシュ済みのため再ミラーしない
+          const shouldMirrorToOther =
+            isShoppingTask && canMirrorShoppingBoth && !hasExistingPaircalOrigin;
           const initSyncedBy: { partnerA?: boolean; partnerB?: boolean } = {
             [tKey]: true,
-            ...(isShoppingTask && canMirrorShoppingBoth ? { [otherKey]: false } : {}),
+            ...(shouldMirrorToOther
+              ? { [otherKey]: false }
+              : hasExistingPaircalOrigin && isShoppingTask
+              ? { [otherKey]: true }
+              : {}),
           };
-          if (isShoppingTask && canMirrorShoppingBoth) {
+          if (shouldMirrorToOther) {
             needsMirrorFollowUp = true;
           }
 
@@ -2897,7 +2913,7 @@ export async function syncWithGoogleCalendar(
             isCompleted: nextTaskCompleted,
             notifyTarget: isShoppingTask ? 'both' : target.defaultCreator,
             privateFor: isShoppingTask ? undefined : target.defaultCreator,
-            googleTaskSynced: isShoppingTask && canMirrorShoppingBoth ? false : true,
+            googleTaskSynced: shouldMirrorToOther ? false : true,
             googleTaskSyncedBy: initSyncedBy,
             syncedFromGoogle: true,
             googleTaskId: remTask.googleTaskId,
@@ -2967,6 +2983,98 @@ export async function syncWithGoogleCalendar(
           }
         }
       }
+    }
+  }
+
+  // 6. 共有買い物リストの重複自動クリーンアップ（同名＆同完了状態の重複を1件に統合し、余剰分はGoogleタスクからも自動削除）
+  const dedupNowIso = new Date().toISOString();
+  const shoppingGroups = new Map<string, ScheduleEvent[]>();
+  for (const ev of Object.values(nextEvents)) {
+    if (!ev || ev.deletedAt || !ev.isShoppingItem || ev.privateFor) continue;
+    const normTitle = (ev.title || '').replace(/^🛒\s*/, '').trim().toLowerCase();
+    if (!normTitle) continue;
+    const gKey = `${normTitle}__${Boolean(ev.isCompleted)}`;
+    const arr = shoppingGroups.get(gKey) || [];
+    arr.push(ev);
+    shoppingGroups.set(gKey, arr);
+  }
+  for (const group of shoppingGroups.values()) {
+    if (group.length <= 1) continue;
+    group.sort((a, b) => {
+      const aMaps = buildNormalizedTaskIdMaps(a);
+      const bMaps = buildNormalizedTaskIdMaps(b);
+      const aIdCount = (aMaps.taskIds.partnerA ? 1 : 0) + (aMaps.taskIds.partnerB ? 1 : 0);
+      const bIdCount = (bMaps.taskIds.partnerA ? 1 : 0) + (bMaps.taskIds.partnerB ? 1 : 0);
+      if (bIdCount !== aIdCount) return bIdCount - aIdCount;
+      const aIsNative = !a.id.startsWith('gtask_');
+      const bIsNative = !b.id.startsWith('gtask_');
+      if (aIsNative !== bIsNative) return aIsNative ? -1 : 1;
+      const aHasMemo = Boolean(a.memo?.trim());
+      const bHasMemo = Boolean(b.memo?.trim());
+      if (aHasMemo !== bHasMemo) return aHasMemo ? -1 : 1;
+      return (a.createdAt || '').localeCompare(b.createdAt || '');
+    });
+
+    const winner = group[0];
+    const winnerMaps = buildNormalizedTaskIdMaps(winner);
+    let winnerModified = false;
+
+    for (const dup of group.slice(1)) {
+      const dupMaps = buildNormalizedTaskIdMaps(dup);
+      const extraIds: { partnerA?: string; partnerB?: string } = {};
+      const extraListIds: { partnerA?: string; partnerB?: string } = {};
+
+      for (const pk of ['partnerA', 'partnerB'] as const) {
+        const dupGid = dupMaps.taskIds[pk];
+        if (!dupGid) continue;
+        if (!winnerMaps.taskIds[pk]) {
+          // 勝者にこのパートナー側IDがまだ無ければ引き継ぐ（削除しない）
+          winnerMaps.taskIds[pk] = dupGid;
+          if (dupMaps.taskListIds[pk]) winnerMaps.taskListIds[pk] = dupMaps.taskListIds[pk];
+          winnerMaps.syncedBy[pk] = dupMaps.syncedBy[pk] ?? true;
+          winnerModified = true;
+        } else if (winnerMaps.taskIds[pk] !== dupGid) {
+          // 勝者とは別の余剰GoogleタスクIDなのでGoogleタスク側からも削除対象にする
+          extraIds[pk] = dupGid;
+          if (dupMaps.taskListIds[pk]) extraListIds[pk] = dupMaps.taskListIds[pk];
+        }
+      }
+
+      const hasExtraGoogleTasks = Object.keys(extraIds).length > 0;
+      if (hasExtraGoogleTasks) {
+        needsMirrorFollowUp = true;
+      }
+      nextEvents[dup.id] = {
+        ...dup,
+        googleTaskId: hasExtraGoogleTasks ? extraIds.partnerA || extraIds.partnerB : undefined,
+        googleTaskListId: hasExtraGoogleTasks
+          ? extraListIds.partnerA || extraListIds.partnerB
+          : undefined,
+        googleTaskIds: hasExtraGoogleTasks ? extraIds : undefined,
+        googleTaskListIds:
+          hasExtraGoogleTasks && Object.keys(extraListIds).length > 0 ? extraListIds : undefined,
+        googleTaskSyncedBy: undefined,
+        googleTaskSynced: !hasExtraGoogleTasks,
+        deletedAt: dedupNowIso,
+        updatedAt: dedupNowIso,
+      };
+      totalUpdated++;
+    }
+
+    if (winnerModified) {
+      const updatedWinner: ScheduleEvent = {
+        ...winner,
+        googleTaskIds:
+          Object.keys(winnerMaps.taskIds).length > 0 ? winnerMaps.taskIds : undefined,
+        googleTaskListIds:
+          Object.keys(winnerMaps.taskListIds).length > 0 ? winnerMaps.taskListIds : undefined,
+        googleTaskSyncedBy: winnerMaps.syncedBy,
+        googleTaskId: winnerMaps.taskIds.partnerA || winnerMaps.taskIds.partnerB,
+        googleTaskListId: winnerMaps.taskListIds.partnerA || winnerMaps.taskListIds.partnerB,
+        updatedAt: dedupNowIso,
+      };
+      updatedWinner.googleTaskSynced = computeGlobalTaskSynced(updatedWinner, winnerMaps.syncedBy);
+      nextEvents[winner.id] = updatedWinner;
     }
   }
 
