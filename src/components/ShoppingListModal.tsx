@@ -10,9 +10,11 @@ import {
   MicOff,
   ShoppingCart,
   RotateCcw,
-  Sparkles,
   Pencil,
   Check,
+  ChevronDown,
+  ChevronUp,
+  MapPin,
 } from 'lucide-react';
 import {
   CoupleMetadata,
@@ -20,7 +22,10 @@ import {
   ScheduleEvent,
 } from '../types/calendar';
 import { getLocalTodayStr, isEventVisibleToPartner } from '../utils/presets';
-import { splitShoppingTitleAndQuantity } from '../utils/googleCalendar';
+import {
+  extractPlaceFromShoppingMemo,
+  splitShoppingTitleAndQuantity,
+} from '../utils/googleCalendar';
 import { useSheetSwipeDismiss } from '../utils/useSheetSwipeDismiss';
 
 interface ShoppingListModalProps {
@@ -38,24 +43,19 @@ interface ShoppingListModalProps {
   isSyncing?: boolean;
 }
 
-const QUICK_PRESET_ITEMS: { label: string; icon: string }[] = [
-  { label: '牛乳', icon: '🥛' },
-  { label: '卵', icon: '🥚' },
-  { label: 'パン', icon: '🍞' },
-  { label: 'お米', icon: '🍚' },
-  { label: '納豆・豆腐', icon: '🫘' },
-  { label: '野菜', icon: '🥬' },
-  { label: 'お肉', icon: '🥩' },
-  { label: '飲み物・お茶', icon: '🍵' },
-  { label: 'トイレットペーパー', icon: '🧻' },
-  { label: 'ティッシュ', icon: '🤧' },
-  { label: '洗濯洗剤', icon: '🧺' },
-  { label: '食器用洗剤', icon: '🫧' },
-  { label: 'シャンプー・石鹸', icon: '🧴' },
-  { label: 'ゴミ袋', icon: '🗑️' },
-  { label: 'ラップ・ホイル', icon: '📦' },
-  { label: '電池', icon: '🔋' },
-];
+const PLACE_FILTER_ALL = '__all__';
+const PLACE_FILTER_NONE = '__none__';
+
+function resolveDisplayMemoAndPlace(item: ScheduleEvent): {
+  displayMemo?: string;
+  displayPlace?: string;
+} {
+  const directPlace = item.shoppingPlace?.trim() || undefined;
+  const extracted = extractPlaceFromShoppingMemo(item.memo);
+  const displayPlace = directPlace || extracted.place;
+  const displayMemo = extracted.memo || (!extracted.place ? item.memo?.trim() || undefined : undefined);
+  return { displayMemo, displayPlace };
+}
 
 export const ShoppingListModal: React.FC<ShoppingListModalProps> = ({
   events,
@@ -75,6 +75,8 @@ export const ShoppingListModal: React.FC<ShoppingListModalProps> = ({
   const [inputMemo, setInputMemo] = useState('');
   const [inputPlace, setInputPlace] = useState('');
   const [inputDate, setInputDate] = useState('');
+  const [isAddFormOpen, setIsAddFormOpen] = useState(false);
+  const [selectedPlaceFilter, setSelectedPlaceFilter] = useState<string>(PLACE_FILTER_ALL);
   const [isListening, setIsListening] = useState(false);
   const [editingId, setEditingId] = useState<string | null>(null);
   const [editTitle, setEditTitle] = useState('');
@@ -100,13 +102,55 @@ export const ShoppingListModal: React.FC<ShoppingListModalProps> = ({
       );
   }, [activePartner, events]);
 
-  const unboughtItems = useMemo(
+  const allUnboughtItems = useMemo(
     () => shoppingItems.filter((item) => !item.isCompleted),
     [shoppingItems]
   );
+
+  // 未購入アイテムから「買う場所」の絞り込み候補を自動集計
+  const placeFilterOptions = useMemo(() => {
+    const counts = new Map<string, number>();
+    let noPlaceCount = 0;
+    for (const item of allUnboughtItems) {
+      const { displayPlace } = resolveDisplayMemoAndPlace(item);
+      if (displayPlace) {
+        counts.set(displayPlace, (counts.get(displayPlace) || 0) + 1);
+      } else {
+        noPlaceCount++;
+      }
+    }
+    const places = Array.from(counts.entries())
+      .sort((a, b) => b[1] - a[1] || a[0].localeCompare(b[0], 'ja'))
+      .map(([place, count]) => ({ key: place, label: place, count }));
+    return { places, noPlaceCount };
+  }, [allUnboughtItems]);
+
+  // 絞り込み中の場所が0件になったら自動で「すべて」に戻す
+  useEffect(() => {
+    if (selectedPlaceFilter === PLACE_FILTER_ALL) return;
+    if (selectedPlaceFilter === PLACE_FILTER_NONE) {
+      if (placeFilterOptions.noPlaceCount === 0) setSelectedPlaceFilter(PLACE_FILTER_ALL);
+      return;
+    }
+    if (!placeFilterOptions.places.some((p) => p.key === selectedPlaceFilter)) {
+      setSelectedPlaceFilter(PLACE_FILTER_ALL);
+    }
+  }, [placeFilterOptions, selectedPlaceFilter]);
+
+  const matchesPlaceFilter = (item: ScheduleEvent) => {
+    if (selectedPlaceFilter === PLACE_FILTER_ALL) return true;
+    const { displayPlace } = resolveDisplayMemoAndPlace(item);
+    if (selectedPlaceFilter === PLACE_FILTER_NONE) return !displayPlace;
+    return displayPlace === selectedPlaceFilter;
+  };
+
+  const unboughtItems = useMemo(
+    () => allUnboughtItems.filter(matchesPlaceFilter),
+    [allUnboughtItems, selectedPlaceFilter]
+  );
   const boughtItems = useMemo(
-    () => shoppingItems.filter((item) => Boolean(item.isCompleted)),
-    [shoppingItems]
+    () => shoppingItems.filter((item) => Boolean(item.isCompleted) && matchesPlaceFilter(item)),
+    [shoppingItems, selectedPlaceFilter]
   );
 
   const handleAddItemsFromText = (
@@ -271,10 +315,11 @@ export const ShoppingListModal: React.FC<ShoppingListModalProps> = ({
   };
 
   const startEditing = (item: ScheduleEvent) => {
+    const { displayMemo, displayPlace } = resolveDisplayMemoAndPlace(item);
     setEditingId(item.id);
     setEditTitle(item.title);
-    setEditMemo(item.memo || '');
-    setEditPlace(item.shoppingPlace || '');
+    setEditMemo(displayMemo || '');
+    setEditPlace(displayPlace || '');
     setEditDate(item.shoppingHasDate ? item.date : '');
   };
 
@@ -358,141 +403,171 @@ export const ShoppingListModal: React.FC<ShoppingListModalProps> = ({
 
         {/* メインコンテンツ */}
         <div className="flex-1 overflow-y-auto p-3.5 sm:p-4 space-y-3 text-xs">
-          {/* 1. サクサク追加フォーム（複数まとめ入力・音声追加対応） */}
-          <form
-            onSubmit={handleSubmitForm}
-            className="bg-white rounded-2xl p-3 border-2 border-emerald-200 shadow-xs space-y-2.5"
-          >
-            <div className="flex items-center gap-1.5">
-              <input
-                type="text"
-                value={inputTitle}
-                onChange={(e) => setInputTitle(e.target.value)}
-                placeholder="買うものを入力（例：牛乳、卵、洗剤 と続けて入力もOK）"
-                className="flex-1 px-3 py-2.5 rounded-xl border border-stone-200 bg-[#FFFBF7] font-bold text-stone-800 text-xs sm:text-sm focus:outline-none focus:border-emerald-400"
-              />
-              <button
-                type="button"
-                onClick={handleToggleVoiceInput}
-                className={`p-2.5 rounded-xl font-extrabold flex items-center justify-center transition-all shrink-0 ${
-                  isListening
-                    ? 'bg-rose-500 text-white animate-pulse shadow-md'
-                    : 'bg-emerald-50 hover:bg-emerald-100 text-emerald-700 border border-emerald-200'
-                }`}
-                title="声で買い物リストに追加"
-              >
-                {isListening ? <MicOff className="w-4 h-4" /> : <Mic className="w-4 h-4" />}
-              </button>
-              <button
-                type="submit"
-                disabled={!inputTitle.trim()}
-                className="px-3.5 py-2.5 rounded-xl bg-emerald-600 hover:bg-emerald-700 disabled:opacity-40 text-white font-black text-xs sm:text-sm flex items-center gap-1 shadow-xs active:scale-95 transition-all shrink-0"
-              >
-                <Plus className="w-4 h-4" />
-                <span>追加</span>
-              </button>
-            </div>
+          {/* 1. 追加フォーム（アコーディオン・デフォルト閉じでスッキリ） */}
+          <div className="bg-white rounded-2xl border-2 border-emerald-200/90 shadow-xs overflow-hidden">
+            <button
+              type="button"
+              onClick={() => {
+                setIsAddFormOpen((prev) => {
+                  const next = !prev;
+                  if (
+                    next &&
+                    !inputPlace &&
+                    selectedPlaceFilter !== PLACE_FILTER_ALL &&
+                    selectedPlaceFilter !== PLACE_FILTER_NONE
+                  ) {
+                    setInputPlace(selectedPlaceFilter);
+                  }
+                  return next;
+                });
+              }}
+              className="w-full px-3.5 py-2.5 flex items-center justify-between gap-2 hover:bg-emerald-50/50 transition-colors"
+            >
+              <span className="font-black text-emerald-800 text-xs flex items-center gap-1.5">
+                <Plus className="w-4 h-4 text-emerald-600" />
+                <span>買うものを追加する</span>
+              </span>
+              {isAddFormOpen ? (
+                <ChevronUp className="w-4 h-4 text-emerald-600" />
+              ) : (
+                <ChevronDown className="w-4 h-4 text-emerald-600" />
+              )}
+            </button>
 
-            <div className="grid grid-cols-2 gap-1.5">
-              <input
-                type="text"
-                value={inputMemo}
-                onChange={(e) => setInputMemo(e.target.value)}
-                placeholder="個数・メモ（空欄OK：例 2本）"
-                className="w-full px-3 py-1.5 rounded-xl border border-stone-200/80 bg-stone-50/70 text-[11px] text-stone-700 focus:outline-none focus:border-emerald-300"
-              />
-              <input
-                type="text"
-                value={inputPlace}
-                onChange={(e) => setInputPlace(e.target.value)}
-                placeholder="📍 場所（空欄OK：例 イオン）"
-                className="w-full px-3 py-1.5 rounded-xl border border-stone-200/80 bg-stone-50/70 text-[11px] text-stone-700 focus:outline-none focus:border-emerald-300"
-              />
-            </div>
-
-            <div className="flex flex-wrap items-center gap-1.5">
-              <div className="flex items-center gap-1 bg-stone-50/80 border border-stone-200/80 rounded-xl px-2 py-1">
-                <span className="text-[10px] font-bold text-stone-500 whitespace-nowrap">
-                  📅 買う日(任意):
-                </span>
-                <input
-                  type="date"
-                  value={inputDate}
-                  onChange={(e) => setInputDate(e.target.value)}
-                  className="bg-transparent text-[11px] font-bold text-stone-700 focus:outline-none"
-                />
-                {inputDate ? (
+            {isAddFormOpen && (
+              <form
+                onSubmit={handleSubmitForm}
+                className="px-3 pb-3 pt-2 border-t border-emerald-100 space-y-2.5"
+              >
+                <div className="flex items-center gap-1.5">
+                  <input
+                    type="text"
+                    value={inputTitle}
+                    onChange={(e) => setInputTitle(e.target.value)}
+                    placeholder="買うものを入力（例：牛乳、卵、洗剤）"
+                    className="flex-1 px-3 py-2.5 rounded-xl border border-stone-200 bg-[#FFFBF7] font-bold text-stone-800 text-xs sm:text-sm focus:outline-none focus:border-emerald-400"
+                    autoFocus
+                  />
                   <button
                     type="button"
-                    onClick={() => setInputDate('')}
-                    className="text-[10px] text-stone-400 hover:text-rose-500 font-bold px-1"
-                    title="日付なしに戻す"
+                    onClick={handleToggleVoiceInput}
+                    className={`p-2.5 rounded-xl font-extrabold flex items-center justify-center transition-all shrink-0 ${
+                      isListening
+                        ? 'bg-rose-500 text-white animate-pulse shadow-md'
+                        : 'bg-emerald-50 hover:bg-emerald-100 text-emerald-700 border border-emerald-200'
+                    }`}
+                    title="声で買い物リストに追加"
                   >
-                    ✕
+                    {isListening ? <MicOff className="w-4 h-4" /> : <Mic className="w-4 h-4" />}
                   </button>
-                ) : (
-                  <span className="text-[10px] text-emerald-700 font-extrabold whitespace-nowrap">
-                    日付なし
-                  </span>
+                  <button
+                    type="submit"
+                    disabled={!inputTitle.trim()}
+                    className="px-3.5 py-2.5 rounded-xl bg-emerald-600 hover:bg-emerald-700 disabled:opacity-40 text-white font-black text-xs sm:text-sm flex items-center gap-1 shadow-xs active:scale-95 transition-all shrink-0"
+                  >
+                    <Plus className="w-4 h-4" />
+                    <span>追加</span>
+                  </button>
+                </div>
+
+                <div className="grid grid-cols-2 gap-1.5">
+                  <input
+                    type="text"
+                    value={inputMemo}
+                    onChange={(e) => setInputMemo(e.target.value)}
+                    placeholder="個数・メモ（空欄OK：例 2本）"
+                    className="w-full px-3 py-1.5 rounded-xl border border-stone-200/80 bg-stone-50/70 text-[11px] text-stone-700 focus:outline-none focus:border-emerald-300"
+                  />
+                  <input
+                    type="text"
+                    value={inputPlace}
+                    onChange={(e) => setInputPlace(e.target.value)}
+                    placeholder="📍 場所（空欄OK：例 イオン）"
+                    className="w-full px-3 py-1.5 rounded-xl border border-stone-200/80 bg-stone-50/70 text-[11px] text-stone-700 focus:outline-none focus:border-emerald-300"
+                  />
+                </div>
+
+                <div className="flex flex-wrap items-center gap-1.5">
+                  <div className="flex items-center gap-1 bg-stone-50/80 border border-stone-200/80 rounded-xl px-2 py-1">
+                    <span className="text-[10px] font-bold text-stone-500 whitespace-nowrap">
+                      📅 買う日(任意):
+                    </span>
+                    <input
+                      type="date"
+                      value={inputDate}
+                      onChange={(e) => setInputDate(e.target.value)}
+                      className="bg-transparent text-[11px] font-bold text-stone-700 focus:outline-none"
+                    />
+                    {inputDate ? (
+                      <button
+                        type="button"
+                        onClick={() => setInputDate('')}
+                        className="text-[10px] text-stone-400 hover:text-rose-500 font-bold px-1"
+                        title="日付なしに戻す"
+                      >
+                        ✕
+                      </button>
+                    ) : (
+                      <span className="text-[10px] text-emerald-700 font-extrabold whitespace-nowrap">
+                        日付なし
+                      </span>
+                    )}
+                  </div>
+                </div>
+              </form>
+            )}
+          </div>
+
+          {/* 2. 買う場所（お店）で絞り込みバー */}
+          {allUnboughtItems.length > 0 && (
+            <div className="space-y-1.5">
+              <div className="flex items-center gap-1 px-1 text-[10px] font-extrabold text-stone-500">
+                <MapPin className="w-3 h-3 text-sky-600" />
+                <span>買う場所で絞り込み</span>
+              </div>
+              <div className="flex items-center gap-1.5 overflow-x-auto no-scrollbar pb-0.5">
+                <button
+                  type="button"
+                  onClick={() => setSelectedPlaceFilter(PLACE_FILTER_ALL)}
+                  className={`px-3 py-1.5 rounded-xl font-extrabold text-[11px] shrink-0 transition-all ${
+                    selectedPlaceFilter === PLACE_FILTER_ALL
+                      ? 'bg-stone-800 text-white shadow-2xs'
+                      : 'bg-white text-stone-600 border border-stone-200 hover:bg-stone-50'
+                  }`}
+                >
+                  すべて ({allUnboughtItems.length})
+                </button>
+                {placeFilterOptions.places.map((p) => (
+                  <button
+                    key={p.key}
+                    type="button"
+                    onClick={() => setSelectedPlaceFilter(p.key)}
+                    className={`px-3 py-1.5 rounded-xl font-extrabold text-[11px] shrink-0 transition-all flex items-center gap-1 ${
+                      selectedPlaceFilter === p.key
+                        ? 'bg-sky-600 text-white shadow-2xs'
+                        : 'bg-white text-sky-800 border border-sky-200/90 hover:bg-sky-50'
+                    }`}
+                  >
+                    <span>📍 {p.label}</span>
+                    <span className="opacity-80">({p.count})</span>
+                  </button>
+                ))}
+                {placeFilterOptions.noPlaceCount > 0 && (
+                  <button
+                    type="button"
+                    onClick={() => setSelectedPlaceFilter(PLACE_FILTER_NONE)}
+                    className={`px-3 py-1.5 rounded-xl font-extrabold text-[11px] shrink-0 transition-all ${
+                      selectedPlaceFilter === PLACE_FILTER_NONE
+                        ? 'bg-stone-700 text-white shadow-2xs'
+                        : 'bg-white text-stone-500 border border-stone-200 hover:bg-stone-50'
+                    }`}
+                  >
+                    場所なし ({placeFilterOptions.noPlaceCount})
+                  </button>
                 )}
               </div>
             </div>
-          </form>
-
-          {/* 2. よく買う定番アイテム ＆ Gemini音声連携ガイド（アコーディオン・デフォルト閉じ） */}
-          <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
-            <details className="bg-white rounded-2xl border border-stone-200/90 overflow-hidden">
-              <summary className="cursor-pointer px-3 py-2 font-extrabold text-stone-700 text-[11px] select-none hover:bg-stone-50">
-                ⚡ よく買う定番を1タップ追加
-              </summary>
-              <div className="px-3 pb-3 pt-1.5 border-t border-stone-100 flex flex-wrap gap-1.5">
-                {QUICK_PRESET_ITEMS.map((preset) => {
-                  const alreadyUnbought = shoppingItems.some(
-                    (it) => !it.isCompleted && it.title === preset.label
-                  );
-                  return (
-                    <button
-                      key={preset.label}
-                      type="button"
-                      disabled={alreadyUnbought}
-                      onClick={() => handleAddItemsFromText(preset.label)}
-                      className={`px-2.5 py-1 rounded-xl font-bold text-[11px] border flex items-center gap-1 transition-all ${
-                        alreadyUnbought
-                          ? 'bg-emerald-50 text-emerald-600 border-emerald-200 opacity-60'
-                          : 'bg-[#FFFBF7] hover:bg-emerald-50 text-stone-700 border-stone-200 active:scale-95'
-                      }`}
-                    >
-                      <span>{preset.icon}</span>
-                      <span>{preset.label}</span>
-                      {alreadyUnbought && <span className="text-[10px]">✓</span>}
-                    </button>
-                  );
-                })}
-              </div>
-            </details>
-
-            <details className="bg-gradient-to-r from-emerald-50/80 to-sky-50/80 rounded-2xl border border-emerald-200/80 overflow-hidden">
-              <summary className="cursor-pointer px-3 py-2 font-extrabold text-emerald-900 text-[11px] select-none flex items-center gap-1">
-                <Sparkles className="w-3.5 h-3.5 text-emerald-600 shrink-0" />
-                <span>スマホのGeminiから声で自動追加する方法</span>
-              </summary>
-              <div className="px-3 pb-3 pt-1.5 border-t border-emerald-200/60 text-[11px] text-stone-700 space-y-1 leading-relaxed">
-                <p>
-                  スマホの <strong>Gemini</strong> にキーワードなしでそのまま話しかけてOKです：
-                </p>
-                <div className="p-2 rounded-xl bg-white border border-emerald-200 font-extrabold text-emerald-900 text-[11px]">
-                  🗣️「ToDoリストに牛乳を追加して」
-                  <br />
-                  🗣️「イオンで牛乳 2本をToDoに追加して」
-                  <br />
-                  🗣️「ティッシュ 5箱 ドラッグストアをToDoに追加して」
-                </div>
-                <p className="text-[10px] text-stone-500">
-                  ※個数・場所が入っていれば自動で振り分け、記載がなければ空欄で登録されます。食品・日用品はキーワード無しで自動判別して買い物タスク（夫婦共有）に入ります！
-                </p>
-              </div>
-            </details>
-          </div>
+          )}
 
           {/* 3. 買うものリスト（未購入） */}
           <div className="space-y-2">
@@ -618,20 +693,24 @@ export const ShoppingListModal: React.FC<ShoppingListModalProps> = ({
                             </span>
                           </div>
                           {/* 2行目：個数 ＆ 買う場所（記載がある場合のみ表示・未記載なら空欄） */}
-                          {(item.memo?.trim() || item.shoppingPlace?.trim()) && (
-                            <div className="w-full flex items-center gap-1.5 flex-wrap">
-                              {item.memo?.trim() && (
-                                <span className="px-1.5 py-0.5 rounded-md text-[10px] font-extrabold bg-emerald-50 text-emerald-800 border border-emerald-200/70">
-                                  🔢 {item.memo.trim()}
-                                </span>
-                              )}
-                              {item.shoppingPlace?.trim() && (
-                                <span className="px-1.5 py-0.5 rounded-md text-[10px] font-extrabold bg-sky-50 text-sky-800 border border-sky-200/80">
-                                  📍 {item.shoppingPlace.trim()}
-                                </span>
-                              )}
-                            </div>
-                          )}
+                          {(() => {
+                            const { displayMemo, displayPlace } = resolveDisplayMemoAndPlace(item);
+                            if (!displayMemo && !displayPlace) return null;
+                            return (
+                              <div className="w-full flex items-center gap-1.5 flex-wrap">
+                                {displayMemo && (
+                                  <span className="px-1.5 py-0.5 rounded-md text-[10px] font-extrabold bg-emerald-50 text-emerald-800 border border-emerald-200/70">
+                                    🔢 {displayMemo}
+                                  </span>
+                                )}
+                                {displayPlace && (
+                                  <span className="px-1.5 py-0.5 rounded-md text-[10px] font-extrabold bg-sky-50 text-sky-800 border border-sky-200/80">
+                                    📍 {displayPlace}
+                                  </span>
+                                )}
+                              </div>
+                            );
+                          })()}
                           {/* 3行目：買う日 */}
                           <div className="w-full text-[11px] font-bold text-stone-600 flex items-center gap-1">
                             {item.shoppingHasDate && item.date ? (

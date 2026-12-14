@@ -1533,7 +1533,7 @@ export function splitShoppingTitleAndQuantity(rawTitle: string): {
   };
 }
 
-function extractPlaceFromShoppingMemo(rawMemo?: string): {
+export function extractPlaceFromShoppingMemo(rawMemo?: string): {
   memo?: string;
   place?: string;
 } {
@@ -1542,18 +1542,50 @@ function extractPlaceFromShoppingMemo(rawMemo?: string): {
   const keptLines: string[] = [];
 
   for (const rawLine of rawMemo.split(/\r?\n/)) {
-    const line = rawLine.trim();
+    let line = rawLine.trim();
     if (!line) continue;
-    const tagMatch = line.match(/^(?:📍\s*|(?:場所|お店|店)\s*[:：]\s*|\[PAIRCAL_PLACE:)(.+?)\]?$/i);
-    if (tagMatch && tagMatch[1]?.trim()) {
-      if (!foundPlace) foundPlace = tagMatch[1].trim();
+
+    // 1. 行全体が「📍 ダイソー」「場所: イオン」「[PAIRCAL_PLACE:業スー]」形式
+    const fullTagMatch = line.match(
+      /^(?:📍\s*|(?:場所|お店|店)\s*[:：]\s*|\[PAIRCAL_PLACE:)(.+?)\]?$/i
+    );
+    if (fullTagMatch && fullTagMatch[1]?.trim()) {
+      if (!foundPlace) foundPlace = fullTagMatch[1].trim();
       continue;
     }
+
+    // 2. 同一行の途中に「📍 ダイソー」「場所: イオン」「@イオン」が入っている形式（例: "1個 📍 ダイソー"）
+    const inlineTagMatch = line.match(
+      /(?:^|\s)(?:📍\s*|(?:場所|お店|店)\s*[:：]\s*|[@＠]\s*)([^\s、,，/／()（）]+)/i
+    );
+    if (inlineTagMatch && inlineTagMatch[1]?.trim()) {
+      if (!foundPlace) foundPlace = inlineTagMatch[1].trim();
+      line = line.replace(inlineTagMatch[0], ' ').replace(/\s+/g, ' ').trim();
+      if (!line) continue;
+    }
+
+    // 3. 行全体が既知の店舗名のみ（例: "ダイソー" / "イオンで"）
     if (!foundPlace && KNOWN_SHOPPING_PLACE_EXACT.test(line.replace(/で$/, ''))) {
       foundPlace = line.replace(/で$/, '');
       continue;
     }
-    keptLines.push(line);
+
+    // 4. 同一行の末尾または先頭に既知の店舗名が付いている形式（例: "1個 ダイソー" / "ダイソー 1個"）
+    if (!foundPlace) {
+      const suf = line.match(KNOWN_SHOPPING_PLACE_SUFFIX);
+      if (suf && suf[1]?.trim() && suf[2]?.trim()) {
+        foundPlace = suf[2].trim();
+        line = suf[1].trim();
+      } else {
+        const pre = line.match(KNOWN_SHOPPING_PLACE_PREFIX);
+        if (pre && pre[1]?.trim() && pre[2]?.trim()) {
+          foundPlace = pre[1].trim();
+          line = pre[2].trim();
+        }
+      }
+    }
+
+    if (line) keptLines.push(line);
   }
 
   return {
