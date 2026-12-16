@@ -2660,7 +2660,8 @@ export async function syncWithGoogleCalendar(
         const pAName = (store.metadata?.partners?.partnerA?.name || 'ゆうと').replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
         const pBName = (store.metadata?.partners?.partnerB?.name || 'さや').replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
         const exportedShiftPrefix = new RegExp(
-          `^[🐻🐰🐱🐶🦊🐼🐨🦁🐥🐧🧑👩🤵👰]\\s*(?:${pAName}|${pBName}|夫|妻)\\s*[:：]`
+          `^[🐻🐰🐱🐶🦊🐼🐨🦁🐥🐧🧑👩🤵👰]\\s*(?:${pAName}|${pBName}|夫|妻)\\s*[:：]`,
+          'u'
         );
         if (exportedShiftPrefix.test(rem.title)) {
           continue;
