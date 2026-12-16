@@ -1728,20 +1728,45 @@ function normalizeShiftMatchToken(raw: string, partnerName?: string): string {
   let s = (raw || '').trim();
   // 末尾の括弧付き補足（例: " (残業+60分)", "（バイト）"）を除去
   s = s.replace(/\s*[\(（][^)）]*[\)）]\s*$/g, '').trim();
+  // 末尾の時刻範囲（例: " 8:30-17:30", " 08:30〜17:30"）を除去
+  s = s.replace(/\s+\d{1,2}:\d{2}\s*[-〜~～]\s*\d{1,2}:\d{2}\s*$/g, '').trim();
   // 先頭の絵文字・装飾文字を除去
   s = s.replace(/^[\p{Extended_Pictographic}\uFE0F\u200D\s]+/gu, '').trim();
-  // 先頭の "さや: " / "ゆうと：" のようなパートナー名プレフィックスを除去
+  // 先頭の "【シフト】" / "[シフト]" / "シフト:" / "勤務:" を除去
+  s = s.replace(/^(?:【(?:シフト|勤務)】|\[(?:シフト|勤務)\]|(?:シフト|勤務)\s*[:：・\s])\s*/i, '').trim();
+  // 先頭の "さや: " / "ゆうと：" / "ゆうと " のようなパートナー名プレフィックスを除去
   if (partnerName) {
     const escaped = partnerName.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
-    s = s.replace(new RegExp(`^${escaped}\\s*[:：・]\\s*`), '').trim();
+    s = s.replace(new RegExp(`^${escaped}\\s*(?:[:：・]|\\s+)\\s*`), '').trim();
   }
+  s = s.replace(/^(?:夫|妻)\s*(?:[:：・]|\s+)\s*/, '').trim();
   s = s.replace(/^[\p{Extended_Pictographic}\uFE0F\u200D\s]+/gu, '').trim();
+  // 末尾の「シフト」（例: "日勤シフト" -> "日勤"）を除去（"シフト"単体は残す）
+  s = s.replace(/^(.+?)シフト$/, '$1').trim();
   // 全角英数字を半角化・大文字化・空白除去
   s = s
     .replace(/[Ａ-Ｚａ-ｚ０-９]/g, (ch) => String.fromCharCode(ch.charCodeAt(0) - 0xfee0))
     .replace(/\s+/g, '')
     .toUpperCase();
   return s;
+}
+
+function detectExplicitShiftPartnerPrefix(
+  rawTitle: string,
+  partnerAName?: string,
+  partnerBName?: string
+): PartnerId | undefined {
+  const s = (rawTitle || '')
+    .trim()
+    .replace(/^[\p{Extended_Pictographic}\uFE0F\u200D\s]+/gu, '')
+    .trim();
+  if (!s) return undefined;
+  const esc = (v: string) => v.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+  const aPattern = new RegExp(`^(?:${esc(partnerAName || 'ゆうと')}|夫)\\s*(?:[:：・]|\\s+)`);
+  if (aPattern.test(s)) return 'partnerA';
+  const bPattern = new RegExp(`^(?:${esc(partnerBName || 'さや')}|妻)\\s*(?:[:：・]|\\s+)`);
+  if (bPattern.test(s)) return 'partnerB';
+  return undefined;
 }
 
 /**
@@ -2496,14 +2521,28 @@ export async function syncWithGoogleCalendar(
         continue;
       }
 
-      // Googleカレンダーに直接入力されたシフト名（勤務リストまたは定番シフト語彙に完全一致するもの）をペアカレの「シフト枠」へ自動取り込み！
+      // Googleカレンダーに直接入力されたシフト名（勤務リストまたは定番シフト語彙に一致するもの）をペアカレの「シフト枠」へ自動取り込み！
       // ※シフトと一致したものは絶対に通常予定欄（store.events）へ入れない
-      if (shouldSyncShifts && (target.key === 'partnerA' || target.key === 'partnerB')) {
-        const partnerName = store.metadata.partners[target.key]?.name;
+      const explicitShiftPartner = detectExplicitShiftPartnerPrefix(
+        rem.title || '',
+        store.metadata?.partners?.partnerA?.name,
+        store.metadata?.partners?.partnerB?.name
+      );
+      const shiftTargetPartner: PartnerId | undefined =
+        target.key === 'partnerA' || target.key === 'partnerB'
+          ? explicitShiftPartner && explicitShiftPartner !== target.key
+            ? undefined
+            : target.key
+          : target.key === 'shared' && explicitShiftPartner
+          ? explicitShiftPartner
+          : undefined;
+
+      if (shiftTargetPartner) {
+        const partnerName = store.metadata.partners[shiftTargetPartner]?.name;
         const matchedStamp = matchStampForRemoteShift(
           rem.title || '',
           store.stamps || [],
-          target.key,
+          shiftTargetPartner,
           partnerName
         );
         const genericShift = matchedStamp
@@ -2511,7 +2550,7 @@ export async function syncWithGoogleCalendar(
           : matchGenericShiftLabel(rem.title || '', store.stamps || [], partnerName);
 
         if (matchedStamp || genericShift) {
-          const shiftId = `${rem.date}_${target.key}`;
+          const shiftId = `${rem.date}_${shiftTargetPartner}`;
           const existingShift = nextShifts[shiftId];
           const remTimeMs = Date.parse(rem.updatedAt || '') || 0;
           const locTimeMs = Date.parse(existingShift?.updatedAt || '') || 0;
@@ -2538,7 +2577,7 @@ export async function syncWithGoogleCalendar(
               nextShifts[shiftId] = {
                 id: shiftId,
                 date: rem.date,
-                partnerId: target.key,
+                partnerId: shiftTargetPartner,
                 stampId: nextStampId,
                 ...(nextCustomLabel ? { customLabel: nextCustomLabel } : {}),
                 startTime: nextStart,
@@ -2549,7 +2588,7 @@ export async function syncWithGoogleCalendar(
                   ...(existingShift?.googleEventIds || {}),
                   [target.key]: rem.googleEventId,
                 },
-                createdBy: target.key,
+                createdBy: shiftTargetPartner,
                 createdAt: rem.updatedAt || nowIso,
                 updatedAt: rem.updatedAt || nowIso,
                 deletedAt: null,

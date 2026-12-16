@@ -397,38 +397,12 @@ export const StampDrawer: React.FC<StampDrawerProps> = ({
               </div>
             )}
 
-            {/* 選択日の「＋仕事終わり・休日のバイト」＆「⏱️残業・休日出勤」ワンタップ重ね記載バー */}
+            {/* 選択日の「⏱️残業・休日出勤」ワンタップ重ね記載バー */}
             <div className="pt-1.5 border-t border-stone-100 space-y-1.5 text-[10px]">
               <div className="flex items-center gap-1 overflow-x-auto no-scrollbar">
                 <span className="font-bold text-stone-400 shrink-0">
                   {formatSelectedDate(selectedDate)}:
                 </span>
-                {(() => {
-                  const hasSub = Boolean(
-                    currentShiftOnSelectedDate?.subCustomLabel || currentShiftOnSelectedDate?.subStampId
-                  );
-                  return (
-                    <button
-                      type="button"
-                      onClick={() =>
-                        onUpdateShiftDetailsOnSelectedDate(currentShiftPartner, {
-                          subStampId: hasSub ? undefined : 'shift_part',
-                          subCustomLabel: hasSub ? undefined : '夜勤バイト',
-                          subStartTime: hasSub ? undefined : '21:00',
-                          subEndTime: hasSub ? undefined : '23:59',
-                        })
-                      }
-                      className={`px-2.5 py-1 rounded-lg font-black border shrink-0 transition-all ${
-                        hasSub
-                          ? 'bg-amber-300 border-amber-400 text-stone-900 shadow-2xs'
-                          : 'bg-[#FFFBF7] border-stone-200 text-stone-600 hover:bg-amber-50'
-                      }`}
-                      title="仕事終わりの夜勤バイトを1タップで追加（カレンダーに夜バと表示されます）"
-                    >
-                      {hasSub ? '🌙夜勤バイト中' : '＋🌙夜勤バイト'}
-                    </button>
-                  );
-                })()}
 
                 {/* ⚡ 開始〜終了時刻から自動計算のトグルボタン */}
                 <button

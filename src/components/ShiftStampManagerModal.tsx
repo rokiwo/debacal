@@ -42,7 +42,6 @@ const QUICK_SHIFT_TEMPLATES: {
   { label: '当直', icon: '🏥', startTime: '17:00', endTime: '09:00', isHoliday: false, paletteIndex: 4 },
   { label: '午前半休', icon: '🌤️', startTime: '13:00', endTime: '17:30', isHoliday: false, paletteIndex: 0 },
   { label: '午後半休', icon: '🌆', startTime: '08:30', endTime: '12:30', isHoliday: false, paletteIndex: 5 },
-  { label: '夜バイト', icon: '🏪', startTime: '18:00', endTime: '22:00', isHoliday: false, paletteIndex: 5 },
   { label: '昼バイト', icon: '☕', startTime: '10:00', endTime: '15:00', isHoliday: false, paletteIndex: 5 },
   { label: '休日出勤', icon: '💼', startTime: '09:00', endTime: '17:00', isHoliday: false, paletteIndex: 7 },
   { label: '在宅勤務', icon: '💻', startTime: '09:00', endTime: '18:00', isHoliday: false, paletteIndex: 6 },

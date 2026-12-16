@@ -1504,7 +1504,7 @@ export const DayDetailModal: React.FC<DayDetailModalProps> = ({
             )}
 
             <div className="text-[10px] text-stone-400 font-bold pt-0.5">
-              💡 シフト・夜勤バイト・残業の登録・変更は画面下の「シフト入力」から行えます
+              💡 シフト・残業の登録・変更は画面下の「シフト入力」から行えます
             </div>
           </div>
 

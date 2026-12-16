@@ -524,7 +524,9 @@ export const TopHeader: React.FC<TopHeaderProps> = ({
                       💼 休日出勤: {activeSum.holidayWorkMinutes}分
                       {activeSum.holidayWorkMinutes >= 60 && ` (${activeSum.holidayWorkFormatted})`}
                     </span>
-                    <span>🏪 バイト: {activeSum.partTimeCount}回</span>
+                    {activeSum.partTimeCount > 0 && (
+                      <span>🏪 バイト: {activeSum.partTimeCount}回</span>
+                    )}
                   </div>
 
                   {activeSum.tentativeExtraMinutes > 0 && (
