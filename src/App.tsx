@@ -986,11 +986,21 @@ export const App: React.FC = () => {
         setGcalSyncConfig(mergedGcalCfg);
         saveGoogleCalendarSyncConfig(mergedGcalCfg);
       }
-      // 相手端末で完了・編集・削除された未同期の買い物／タスクがクラウドから届いた場合、Google ToDo側にも追従反映する
-      const hasUnpushedTaskFromPartner = Object.values(finalMerged.events || {}).some(
-        (ev) => ev && ev.isTask && ev.googleTaskSynced === false
-      );
-      if (hasUnpushedTaskFromPartner && !gcalSyncInFlightRef.current) {
+      // 相手端末で完了・編集・削除された未同期の買い物／タスクがクラウドから届いた場合、Google ToDo側にも追従反映する（無限ループ防止の15秒クールダウン付き）
+      const hasUnpushedTaskFromPartner = Object.values(finalMerged.events || {}).some((ev) => {
+        if (!ev || !ev.isTask || ev.googleTaskSynced !== false) return false;
+        if (ev.deletedAt) {
+          return Boolean(
+            ev.googleTaskId || (ev.googleTaskIds && Object.keys(ev.googleTaskIds).length > 0)
+          );
+        }
+        return true;
+      });
+      if (
+        hasUnpushedTaskFromPartner &&
+        !gcalSyncInFlightRef.current &&
+        Date.now() - lastFocusGoogleSyncAtRef.current > 15_000
+      ) {
         if (gcalSyncTimerRef.current) clearTimeout(gcalSyncTimerRef.current);
         gcalSyncTimerRef.current = setTimeout(() => {
           void runSerializedGoogleSyncRef.current();

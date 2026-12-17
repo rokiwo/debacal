@@ -2384,10 +2384,10 @@ export async function syncWithGoogleCalendar(
   const fetchedResults = await Promise.all(
     preparedTargets.map(async (item) => {
       try {
-        const postToGas = async (payloadObj: Record<string, unknown>) => {
+        const postToGas = async (payloadObj: Record<string, unknown>, timeoutMs = 25_000) => {
           const reqController = typeof AbortController !== 'undefined' ? new AbortController() : null;
           const reqTimeoutId = reqController
-            ? globalThis.setTimeout(() => reqController.abort(), 45_000)
+            ? globalThis.setTimeout(() => reqController.abort(), timeoutMs)
             : null;
           try {
             const r = await fetch(item.target.gasUrl, {
@@ -2491,17 +2491,20 @@ export async function syncWithGoogleCalendar(
 
         // それでもカレンダー側がエラーになる場合でも、Google ToDo同期だけは絶対に止めないフォールバック
         if (attempt.error && item.target.syncTasks) {
-          const tasksOnly = await postToGas({
-            action: 'sync',
-            calendarId: item.target.calendarId,
-            pastDays,
-            futureDays,
-            syncTasks: true,
-            upserts: [],
-            deletions: [],
-            taskUpserts: item.taskUpserts,
-            taskDeletions: item.taskDeletions,
-          });
+          const tasksOnly = await postToGas(
+            {
+              action: 'sync',
+              calendarId: item.target.calendarId,
+              pastDays,
+              futureDays,
+              syncTasks: true,
+              upserts: [],
+              deletions: [],
+              taskUpserts: item.taskUpserts,
+              taskDeletions: item.taskDeletions,
+            },
+            15_000
+          );
           if (!tasksOnly.error && tasksOnly.data) {
             if (Object.keys(preMergedMapping).length > 0) {
               tasksOnly.data.pushedMapping = { ...preMergedMapping, ...(tasksOnly.data.pushedMapping || {}) };
@@ -2535,7 +2538,7 @@ export async function syncWithGoogleCalendar(
           ...item,
           data: null as GasSyncResponse | null,
           error: isAbort
-            ? new Error('Googleカレンダー同期がタイムアウトしました（45秒）')
+            ? new Error('Googleカレンダー同期がタイムアウトしました（25秒）')
             : err instanceof Error
             ? err
             : new Error(String(err)),
