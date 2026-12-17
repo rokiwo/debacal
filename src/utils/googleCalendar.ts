@@ -804,9 +804,9 @@ function syncCalendarEvents_(payload) {
       if (targetEv) {
         var curTitle = targetEv.getTitle();
         var curAllDay = targetEv.isAllDayEvent();
-        var curStart = targetEv.getAllDayStartDate ? targetEv.getAllDayStartDate() : targetEv.getStartTime();
+        var curStart = curAllDay && targetEv.getAllDayStartDate ? targetEv.getAllDayStartDate() : targetEv.getStartTime();
         var sameStart = curAllDay && curStart.getFullYear() === y && curStart.getMonth() === m && curStart.getDate() === d;
-        var curEnd = targetEv.getAllDayEndDate ? targetEv.getAllDayEndDate() : null;
+        var curEnd = curAllDay && targetEv.getAllDayEndDate ? targetEv.getAllDayEndDate() : null;
         var wantEnd = allDayEndExclusive || new Date(y, m, d + 1);
         var sameEnd = curAllDay && curEnd && curEnd.getFullYear() === wantEnd.getFullYear() && curEnd.getMonth() === wantEnd.getMonth() && curEnd.getDate() === wantEnd.getDate();
         if (curTitle !== titleText) targetEv.setTitle(titleText);
@@ -2324,32 +2324,92 @@ export async function syncWithGoogleCalendar(
         ? globalThis.setTimeout(() => controller.abort(), 20_000)
         : null;
       try {
-        const res = await fetch(item.target.gasUrl, {
-          method: 'POST',
-          headers: {
-            'Content-Type': 'text/plain;charset=utf-8',
-          },
-          signal: controller?.signal,
-          body: JSON.stringify({
+        const postToGas = async (payloadObj: Record<string, unknown>) => {
+          const r = await fetch(item.target.gasUrl, {
+            method: 'POST',
+            headers: {
+              'Content-Type': 'text/plain;charset=utf-8',
+            },
+            signal: controller?.signal,
+            body: JSON.stringify(payloadObj),
+          });
+          if (!r.ok) {
+            return { data: null as GasSyncResponse | null, error: new Error(`Googleカレンダー通信エラー (${r.status})`) };
+          }
+          const d = (await r.json()) as GasSyncResponse;
+          if (!d.ok) {
+            return { data: d, error: new Error(d.error || 'Googleカレンダー同期中にエラーが発生しました') };
+          }
+          return { data: d, error: null as Error | null };
+        };
+
+        let attempt = await postToGas({
+          action: 'sync',
+          calendarId: item.target.calendarId,
+          pastDays,
+          futureDays,
+          syncTasks: item.target.syncTasks,
+          upserts: item.upserts,
+          deletions: item.deletions,
+          taskUpserts: item.taskUpserts,
+          taskDeletions: item.taskDeletions,
+        });
+
+        // 旧GASで「時間指定イベント→終日イベント」更新時に「終日の予定ではありません。」で落ちた場合、
+        // 既存のgoogleEventId付き終日upsertを「削除＋新規作成」に切り替えて自動リトライ（カレンダー＆ToDo両方復旧！）
+        if (
+          attempt.error &&
+          /終日の予定ではありません|all-day/i.test(attempt.error.message || '')
+        ) {
+          const extraDels = [...item.deletions];
+          const safeUpserts = item.upserts.map((u) => {
+            if ((u.isAllDay || !u.startTime) && u.googleEventId) {
+              extraDels.push({
+                id: u.id,
+                paircalId: u.id,
+                googleEventId: u.googleEventId,
+                date: u.date,
+                deletedAt: null,
+              });
+              return { ...u, googleEventId: undefined };
+            }
+            return u;
+          });
+          attempt = await postToGas({
             action: 'sync',
             calendarId: item.target.calendarId,
             pastDays,
             futureDays,
             syncTasks: item.target.syncTasks,
-            upserts: item.upserts,
-            deletions: item.deletions,
+            upserts: safeUpserts,
+            deletions: extraDels,
             taskUpserts: item.taskUpserts,
             taskDeletions: item.taskDeletions,
-          }),
-        });
-        if (!res.ok) {
-          return { ...item, data: null as GasSyncResponse | null, error: new Error(`Googleカレンダー通信エラー (${res.status})`) };
+          });
         }
-        const data = (await res.json()) as GasSyncResponse;
-        if (!data.ok) {
-          return { ...item, data: null as GasSyncResponse | null, error: new Error(data.error || 'Googleカレンダー同期中にエラーが発生しました') };
+
+        // それでもカレンダー側がエラーになる場合でも、Google ToDo同期だけは絶対に止めないフォールバック
+        if (attempt.error && item.target.syncTasks) {
+          const tasksOnly = await postToGas({
+            action: 'sync',
+            calendarId: item.target.calendarId,
+            pastDays,
+            futureDays,
+            syncTasks: true,
+            upserts: [],
+            deletions: [],
+            taskUpserts: item.taskUpserts,
+            taskDeletions: item.taskDeletions,
+          });
+          if (!tasksOnly.error && tasksOnly.data) {
+            return { ...item, upserts: [], deletions: [], data: tasksOnly.data, error: null as Error | null };
+          }
         }
-        return { ...item, data, error: null as Error | null };
+
+        if (attempt.error || !attempt.data) {
+          return { ...item, data: null as GasSyncResponse | null, error: attempt.error || new Error('Googleカレンダー同期中にエラーが発生しました') };
+        }
+        return { ...item, data: attempt.data, error: null as Error | null };
       } catch (err) {
         const isAbort = err instanceof Error && err.name === 'AbortError';
         return {
