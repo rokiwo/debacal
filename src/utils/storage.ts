@@ -903,9 +903,9 @@ async function decryptStoreWithFallbackKeys(
         effectivePass,
         defaultPass,
         savedKw,
+        ...DEFAULT_SHARED_KEYWORDS,
         'futarical-shared-couple-key-2026',
         'debacal-shared-couple-key-2026',
-        ...DEFAULT_SHARED_KEYWORDS,
       ]
         .map((v) => (v || '').trim())
         .filter(Boolean)

@@ -1932,6 +1932,9 @@ export function matchGenericShiftLabel(
  * - ペアカレで追加・編集・削除した予定を Google カレンダーへ即座に反映
  * - Google カレンダー（またはスマホの Gemini アプリ等から Google カレンダー）で追加・変更された予定をペアカレへ自動取り込み
  */
+// カレンダー書き込みが連続エラー/タイムアウトしたターゲットを一時的にToDo優先モードへ切り替え、毎回の15秒待ちを防ぐ（3分間）
+const calendarWriteCooldownUntil = new Map<string, number>();
+
 export async function syncWithGoogleCalendar(
   store: CalendarDataStore,
   config: GoogleCalendarSyncConfig,
@@ -2411,32 +2414,42 @@ export async function syncWithGoogleCalendar(
           }
         };
 
-        // 1回の同期で送るカレンダー予定・シフトは最大15件に制限（49件等を一度に送ってGASがタイムアウト＆くるくる止まらない現象を完全防止）
-        const MAX_CAL_UPSERTS_PER_SYNC = 15;
-        const batchUpserts =
-          item.upserts.length > MAX_CAL_UPSERTS_PER_SYNC
-            ? item.upserts.slice(0, MAX_CAL_UPSERTS_PER_SYNC)
-            : item.upserts;
+        // 1回の同期で送るカレンダー予定・シフトは最大8件に制限（大量シフト送信でくるくるが長引くのを防止・2〜5秒で完了）
+        const MAX_CAL_UPSERTS_PER_SYNC = 8;
+        const cooldownKey = `${item.target.key}:${item.target.gasUrl}`;
+        const inCalWriteCooldown =
+          item.target.syncTasks &&
+          (calendarWriteCooldownUntil.get(cooldownKey) || 0) > Date.now();
+        const batchUpserts = inCalWriteCooldown
+          ? []
+          : item.upserts.length > MAX_CAL_UPSERTS_PER_SYNC
+          ? item.upserts.slice(0, MAX_CAL_UPSERTS_PER_SYNC)
+          : item.upserts;
+        const batchDeletions = inCalWriteCooldown ? [] : item.deletions;
 
-        let attempt = await postToGas({
-          action: 'sync',
-          calendarId: item.target.calendarId,
-          pastDays,
-          futureDays,
-          syncTasks: item.target.syncTasks,
-          upserts: batchUpserts,
-          deletions: item.deletions,
-          taskUpserts: item.taskUpserts,
-          taskDeletions: item.taskDeletions,
-        });
+        let attempt = await postToGas(
+          {
+            action: 'sync',
+            calendarId: item.target.calendarId,
+            pastDays,
+            futureDays,
+            syncTasks: item.target.syncTasks,
+            upserts: batchUpserts,
+            deletions: batchDeletions,
+            taskUpserts: item.taskUpserts,
+            taskDeletions: item.taskDeletions,
+          },
+          12_000
+        );
 
         // 旧GASで「終日 ⇔ 時間指定」更新時に「終日の予定ではありません。」で落ちた場合、
         // googleEventId付きの既存upsertを両方向とも「削除＋新規作成」に切り替えて自動リトライ（カレンダー＆ToDo両方復旧！）
         if (
           attempt.error &&
+          batchUpserts.length > 0 &&
           /終日の予定ではありません|all-day/i.test(attempt.error.message || '')
         ) {
-          const extraDels = [...item.deletions];
+          const extraDels = [...batchDeletions];
           const safeUpserts = batchUpserts.map((u) => {
             if (u.googleEventId) {
               extraDels.push({
@@ -2450,21 +2463,25 @@ export async function syncWithGoogleCalendar(
             }
             return u;
           });
-          attempt = await postToGas({
-            action: 'sync',
-            calendarId: item.target.calendarId,
-            pastDays,
-            futureDays,
-            syncTasks: item.target.syncTasks,
-            upserts: safeUpserts,
-            deletions: extraDels,
-            taskUpserts: item.taskUpserts,
-            taskDeletions: item.taskDeletions,
-          });
+          attempt = await postToGas(
+            {
+              action: 'sync',
+              calendarId: item.target.calendarId,
+              pastDays,
+              futureDays,
+              syncTasks: item.target.syncTasks,
+              upserts: safeUpserts,
+              deletions: extraDels,
+              taskUpserts: item.taskUpserts,
+              taskDeletions: item.taskDeletions,
+            },
+            12_000
+          );
         }
 
-        // それでもカレンダー側がエラーになる場合でも、Google ToDo同期だけは絶対に止めないフォールバック（10秒上限）
-        if (attempt.error && item.target.syncTasks) {
+        // それでもカレンダー側がエラーになる場合でも、Google ToDo同期だけは絶対に止めないフォールバック（8秒上限＋3分間クールダウン）
+        if (attempt.error && item.target.syncTasks && (batchUpserts.length > 0 || batchDeletions.length > 0)) {
+          calendarWriteCooldownUntil.set(cooldownKey, Date.now() + 3 * 60 * 1000);
           const tasksOnly = await postToGas(
             {
               action: 'sync',
@@ -2477,7 +2494,7 @@ export async function syncWithGoogleCalendar(
               taskUpserts: item.taskUpserts,
               taskDeletions: item.taskDeletions,
             },
-            10_000
+            8_000
           );
           if (!tasksOnly.error && tasksOnly.data) {
             return {
@@ -2499,12 +2516,16 @@ export async function syncWithGoogleCalendar(
             calendarFallback: false,
           };
         }
+        if (!inCalWriteCooldown && batchUpserts.length > 0) {
+          calendarWriteCooldownUntil.delete(cooldownKey);
+        }
         return {
           ...item,
           upserts: batchUpserts,
+          deletions: batchDeletions,
           data: attempt.data,
           error: null as Error | null,
-          calendarFallback: false,
+          calendarFallback: inCalWriteCooldown && item.upserts.length > 0,
         };
       } catch (err) {
         const isAbort = err instanceof Error && err.name === 'AbortError';

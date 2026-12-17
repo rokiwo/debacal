@@ -2494,59 +2494,56 @@ export const App: React.FC = () => {
           workingStore.metadata?.googleCalendarSyncConfig || gcalSyncConfig
         );
 
-        // Googleカレンダー双方向同期がONかつ別同期が未実行なら同時に双方向同期（排他ロック＋通信中変更保護）
-        if (
+        // 夫婦クラウド同期とGoogle同期を並列実行して体感待ち時間を大幅短縮！
+        const shouldRunGcal = Boolean(
           currentGcalCfg?.enabled &&
-          (currentGcalCfg.partnerAGasUrl || currentGcalCfg.partnerBGasUrl) &&
-          !gcalSyncInFlightRef.current
-        ) {
-          gcalSyncInFlightRef.current = true;
-          const snapshotAtGcalStart = latestStoreRef.current;
-          try {
-            const gcalRes = await syncWithGoogleCalendar(
-              snapshotAtGcalStart,
-              currentGcalCfg,
-              activePartner
-            );
-            const mergedAfterGcal = mergeCalendarStores(latestStoreRef.current, gcalRes.nextStore);
-            const { finalStore: reconciled, hasInFlightLocalEdit } = reconcileInFlightLocalEdits(
-              snapshotAtGcalStart,
-              latestStoreRef.current,
-              mergedAfterGcal
-            );
-            if (hasInFlightLocalEdit || gcalRes.needsMirrorFollowUp) {
-              gcalSyncPendingRef.current = true;
-            }
-            workingStore = reconciled;
-            // GitHub同期が失敗してもGoogle同期結果と新規IDが失われないよう先にローカル反映
-            setStore(workingStore);
-            if (workingStore.metadata?.googleCalendarSyncConfig) {
-              const mergedGcalCfg = loadGoogleCalendarSyncConfig(
-                workingStore.metadata.googleCalendarSyncConfig
-              );
-              setGcalSyncConfig(mergedGcalCfg);
-              saveGoogleCalendarSyncConfig(mergedGcalCfg);
-            }
-            await saveLocalStore(workingStore, pass || undefined);
-            if (
-              gcalRes.importedCount > 0 ||
-              gcalRes.updatedCount > 0 ||
-              gcalRes.pushedCount > 0
-            ) {
-              gcalMsg = `（Google: 取込${gcalRes.importedCount + gcalRes.updatedCount}件/送信${gcalRes.pushedCount}件）`;
-            }
-          } catch {
-            // ignore gcal error during manual cloud sync
-          } finally {
-            gcalSyncInFlightRef.current = false;
+            (currentGcalCfg.partnerAGasUrl || currentGcalCfg.partnerBGasUrl) &&
+            !gcalSyncInFlightRef.current
+        );
+        const snapshotAtStart = latestStoreRef.current;
+
+        const gcalPromise = shouldRunGcal
+          ? (async () => {
+              gcalSyncInFlightRef.current = true;
+              try {
+                return await syncWithGoogleCalendar(
+                  snapshotAtStart,
+                  currentGcalCfg,
+                  activePartner
+                );
+              } catch {
+                return null;
+              } finally {
+                gcalSyncInFlightRef.current = false;
+                lastFocusGoogleSyncAtRef.current = Date.now();
+              }
+            })()
+          : Promise.resolve(null);
+
+        const cloudPromise = syncWithGitHub(workingStore, cfg, pass);
+        const [gcalRes, cloudRes] = await Promise.all([gcalPromise, cloudPromise]);
+
+        if (gcalRes) {
+          const mergedAfterGcal = mergeCalendarStores(latestStoreRef.current, gcalRes.nextStore);
+          const { finalStore: reconciled, hasInFlightLocalEdit } = reconcileInFlightLocalEdits(
+            snapshotAtStart,
+            latestStoreRef.current,
+            mergedAfterGcal
+          );
+          if (hasInFlightLocalEdit || gcalRes.needsMirrorFollowUp) {
+            gcalSyncPendingRef.current = true;
+          }
+          workingStore = reconciled;
+          if (
+            gcalRes.importedCount > 0 ||
+            gcalRes.updatedCount > 0 ||
+            gcalRes.pushedCount > 0
+          ) {
+            gcalMsg = `（Google: 取込${gcalRes.importedCount + gcalRes.updatedCount}件/送信${gcalRes.pushedCount}件）`;
           }
         }
 
-        const { mergedStore, statusMessage } = await syncWithGitHub(
-          workingStore,
-          cfg,
-          pass
-        );
+        const { mergedStore, statusMessage } = cloudRes;
         const baseLatest = mergeCalendarStores(latestStoreRef.current, workingStore);
         const finalStore = mergeCalendarStores(baseLatest, mergedStore);
         setStore(finalStore);
