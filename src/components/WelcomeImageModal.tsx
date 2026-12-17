@@ -166,7 +166,7 @@ export const WelcomeImageModal: React.FC<WelcomeImageModalProps> = ({
   }, [activePartner, dateStr, store.events]);
 
   const handleClose = () => {
-    if (!isPreview && dontShowToday && onUpdateConfig) {
+    if (!isPreview && (dontShowToday || config.mode === 'daily') && onUpdateConfig) {
       onUpdateConfig({
         ...config,
         lastShownDate: dateStr,

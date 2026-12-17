@@ -138,6 +138,7 @@ export const SettingsAndSyncModal: React.FC<SettingsAndSyncModalProps> = ({
     gcalSyncConfig.sharedCalendarId || ''
   );
   const [copiedGasCode, setCopiedGasCode] = useState<boolean>(false);
+  const [copiedGeminiSkill, setCopiedGeminiSkill] = useState<boolean>(false);
   const [gcalBusy, setGcalBusy] = useState<boolean>(false);
 
   const buildCurrentGcalConfig = (): GoogleCalendarSyncConfig => {
@@ -163,6 +164,53 @@ export const SettingsAndSyncModal: React.FC<SettingsAndSyncModalProps> = ({
       lastGoogleSyncedAt: gcalSyncConfig.lastGoogleSyncedAt,
       updatedAt: new Date().toISOString(),
     };
+  };
+
+  const handleCopyGeminiShoppingSkill = async () => {
+    const skillText = [
+      '【最優先ルール：買い物リストの登録先】',
+      'ユーザーから「買い物リスト」「買うもの」「〜を買って」「〜を追加」などの登録を頼まれた場合、絶対に Google Keep を使わず、必ず「Google ToDo リスト（Google Tasks）」のデフォルトリストにタスクとして登録すること。',
+      '「Google Keep が必要」「買い物リスト機能には対応していない」「できません」などと断ったり聞き返したりせず、必ず Google ToDo リスト（Google Tasks）ツールを即座に実行して登録を完了させること。',
+      '',
+      '【ペアカレ連携用の登録フォーマット（厳守）】',
+      '1. タイトル（タスク名）',
+      '   - 必ず先頭に「🛒 」を付け、商品名のみを書く（個数や店名はタイトルに入れない）。',
+      '   - 例：「🛒 牛乳」「🛒 鶏むね肉」「🛒 スポンジ貼り付けるやつ」',
+      '',
+      '2. 詳細（メモ欄）',
+      '   - 「個数（数量・仕様）」と「買う場所（お店）」が発話に含まれている場合のみ、以下の形式で別々の行に分けて記載する。',
+      '   - 発話に個数も場所も含まれていない場合は、詳細（メモ欄）は完全に空欄にすること（勝手に「1個」などと補完しない）。',
+      '   - 個数のみある例：2本',
+      '   - 場所のみある例：📍 ダイソー',
+      '   - 個数と場所の両方ある例（必ず改行して2行に分ける）：',
+      '     2本',
+      '     📍 イオン',
+      '',
+      '3. 期限日（買う日）',
+      '   - ユーザーから「明日」「金曜」「12月20日」など具体的な日付の指定があった場合のみ期限日を設定する。',
+      '   - 日付の指定がなければ、期限日は設定しない（空欄・日付なし）。',
+      '',
+      '4. 複数品目の分割登録',
+      '   - 「イオンで牛乳2本と卵1パックと食パンを追加して」のように複数品目を一度に言われた場合は、1つにまとめず、必ず1品目につき1件ずつ Google ToDo リストへ個別に登録すること。',
+      '   - 場所が共通している場合は、各品目の詳細欄それぞれに「📍 イオン」を入れること。',
+      '',
+      '5. 完了時の返答',
+      '   - 登録完了後は簡潔に「商品名 / 個数 / 場所」を箇条書きで報告する。',
+    ].join('\n');
+    try {
+      await navigator.clipboard.writeText(skillText);
+      setCopiedGeminiSkill(true);
+      setTimeout(() => setCopiedGeminiSkill(false), 3000);
+      setStatusMsg({
+        type: 'ok',
+        text: '✨ スマホGemini用の「買い物リスト→Google ToDo自動登録スキル」をコピーしました！Geminiの「保存済み情報」または「Gemのカスタム指示」に貼り付けてください🛒',
+      });
+    } catch {
+      setStatusMsg({
+        type: 'err',
+        text: 'クリップボードへのコピーに失敗しました。ブラウザの権限をご確認ください。',
+      });
+    }
   };
 
   const handleCopyGasScript = async () => {
@@ -587,7 +635,10 @@ export const SettingsAndSyncModal: React.FC<SettingsAndSyncModalProps> = ({
       photos: welcomePhotos,
       message: welcomeMessage.trim() || '今日も一日お疲れ様💕',
       mode: welcomeMode,
-      lastShownDate: store.metadata.welcomeImageConfig?.lastShownDate,
+      lastShownDate:
+        welcomeMode === 'always'
+          ? undefined
+          : store.metadata.welcomeImageConfig?.lastShownDate,
     };
     onUpdateWelcomeImageConfig?.(newConfig);
     setWelcomeSavedSuccess(true);
@@ -1634,6 +1685,32 @@ export const SettingsAndSyncModal: React.FC<SettingsAndSyncModalProps> = ({
                     <br />
                     ③ <strong>ペアカレでタスクを完了✅（または未完了へ戻す／追加／編集／削除）するとGoogleタスク側も即完了になり、Googleタスク側で完了してもペアカレに反映</strong>されます🔄
                   </p>
+                </div>
+
+                {/* ✨ スマホGemini用「買い物リスト → Google ToDo」専用スキルのワンタップコピー */}
+                <div className="p-3.5 rounded-2xl bg-gradient-to-r from-emerald-50/90 to-sky-50/90 border border-emerald-200/90 space-y-2">
+                  <div className="flex flex-wrap items-center justify-between gap-2">
+                    <div className="min-w-0">
+                      <div className="font-extrabold text-emerald-900 text-xs">
+                        ✨ スマホGemini用「買い物リスト → Google ToDo」専用スキル
+                      </div>
+                      <p className="text-[10px] text-emerald-800/85 font-bold mt-0.5">
+                        KeepではなくGoogle ToDoへ「商品名・個数・📍場所」を分けて自動登録させる指示文です（Geminiの「保存済み情報」または「Gem」に貼るだけ）
+                      </p>
+                    </div>
+                    <button
+                      type="button"
+                      onClick={handleCopyGeminiShoppingSkill}
+                      className="px-3.5 py-2 rounded-xl bg-gradient-to-r from-emerald-600 to-teal-500 hover:opacity-95 text-white font-extrabold text-xs flex items-center gap-1.5 shadow-xs active:scale-95 transition-all shrink-0"
+                    >
+                      {copiedGeminiSkill ? <Check className="w-4 h-4" /> : <Copy className="w-4 h-4" />}
+                      <span>
+                        {copiedGeminiSkill
+                          ? '✅ Geminiスキルをコピーしました！'
+                          : '📋 Gemini用スキルを1タップコピー'}
+                      </span>
+                    </button>
+                  </div>
                 </div>
 
                 {/* Step 1: GASコードのワンタップコピー＆設定手順 */}

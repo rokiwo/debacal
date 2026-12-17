@@ -316,6 +316,8 @@ export const TaskManagerModal: React.FC<TaskManagerModalProps> = ({
       color: nextIsShopping ? '#10B981' : activePartner === 'partnerA' ? '#56CFE1' : '#B388EB',
       notifyTarget: nextIsShopping ? 'both' : activePartner,
       privateFor: nextIsShopping ? undefined : activePartner,
+      googleTaskSynced: false,
+      googleTaskSyncedBy: undefined,
       updatedAt: nowIso,
     });
   };

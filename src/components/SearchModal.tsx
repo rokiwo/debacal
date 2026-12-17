@@ -10,7 +10,7 @@ interface SearchModalProps {
   activePartner: PartnerId;
   onClose: () => void;
   onSelectEventDate: (dateStr: string) => void;
-  onOpenTasks: () => void;
+  onOpenTasks: (dateStr?: string) => void;
   onOpenShopping: () => void;
 }
 
@@ -71,7 +71,7 @@ export const SearchModal: React.FC<SearchModalProps> = ({
           // キーワード未入力時は直近の予定・未完了タスク・未購入買い物を表示
           if (ev.isShoppingItem) return !ev.isCompleted;
           if (ev.isTask) return !ev.isCompleted;
-          return (ev.date || '') >= todayStr;
+          return (ev.endDate || ev.date || '') >= todayStr;
         });
 
     // 今日に近い予定や新しい順に見やすく並び替え
@@ -115,7 +115,7 @@ export const SearchModal: React.FC<SearchModalProps> = ({
       return;
     }
     if (ev.isTask) {
-      onOpenTasks();
+      onOpenTasks(ev.date);
       return;
     }
     if (ev.date) {

@@ -889,6 +889,8 @@ export function rolloverUnfinishedShoppingTasks(
         categoryId: 'shared',
         privateFor: undefined,
         date: todayStr,
+        googleTaskSynced: false,
+        googleTaskSyncedBy: undefined,
         updatedAt: nowIso,
       };
       rolledCount++;

@@ -222,7 +222,7 @@ export const MonthlyCalendarGrid: React.FC<MonthlyCalendarGridProps> = ({
     const endDateStr = ev.endDate && ev.endDate >= ev.date ? ev.endDate : ev.date;
     let cursor = ev.date;
     let safety = 0;
-    while (cursor <= endDateStr && safety < 62) {
+    while (cursor <= endDateStr && safety < 366) {
       const list = eventsByDate.get(cursor) || [];
       list.push(ev);
       eventsByDate.set(cursor, list);
@@ -489,15 +489,15 @@ export const MonthlyCalendarGrid: React.FC<MonthlyCalendarGridProps> = ({
             <div className="flex items-center gap-1 flex-wrap">
               <span>{partnerA.avatar}{partnerA.name}:</span>
               <span>
-                {selStampA
-                  ? `${selStampA.icon || ''}${activeSelShiftA?.customLabel || selStampA.label}`
+                {selStampA || activeSelShiftA?.customLabel
+                  ? `${selStampA?.icon || ''}${activeSelShiftA?.customLabel || selStampA?.label || ''}`
                   : 'シフト未定'}
               </span>
-              {selStampA && (activeSelShiftA?.startTime || selStampA.startTime) && (
+              {(selStampA || activeSelShiftA?.customLabel) && (activeSelShiftA?.startTime || selStampA?.startTime) && (
                 <span className="text-[10px] font-bold opacity-90">
-                  ({activeSelShiftA?.startTime || selStampA.startTime}
-                  {(activeSelShiftA?.endTime || selStampA.endTime)
-                    ? `〜${activeSelShiftA?.endTime || selStampA.endTime}`
+                  ({activeSelShiftA?.startTime || selStampA?.startTime}
+                  {(activeSelShiftA?.endTime || selStampA?.endTime)
+                    ? `〜${activeSelShiftA?.endTime || selStampA?.endTime}`
                     : ''})
                 </span>
               )}
@@ -567,15 +567,15 @@ export const MonthlyCalendarGrid: React.FC<MonthlyCalendarGridProps> = ({
             <div className="flex items-center gap-1 flex-wrap">
               <span>{partnerB.avatar}{partnerB.name}:</span>
               <span>
-                {selStampB
-                  ? `${selStampB.icon || ''}${activeSelShiftB?.customLabel || selStampB.label}`
+                {selStampB || activeSelShiftB?.customLabel
+                  ? `${selStampB?.icon || ''}${activeSelShiftB?.customLabel || selStampB?.label || ''}`
                   : 'シフト未定'}
               </span>
-              {selStampB && (activeSelShiftB?.startTime || selStampB.startTime) && (
+              {(selStampB || activeSelShiftB?.customLabel) && (activeSelShiftB?.startTime || selStampB?.startTime) && (
                 <span className="text-[10px] font-bold opacity-90">
-                  ({activeSelShiftB?.startTime || selStampB.startTime}
-                  {(activeSelShiftB?.endTime || selStampB.endTime)
-                    ? `〜${activeSelShiftB?.endTime || selStampB.endTime}`
+                  ({activeSelShiftB?.startTime || selStampB?.startTime}
+                  {(activeSelShiftB?.endTime || selStampB?.endTime)
+                    ? `〜${activeSelShiftB?.endTime || selStampB?.endTime}`
                     : ''})
                 </span>
               )}
@@ -651,7 +651,7 @@ export const MonthlyCalendarGrid: React.FC<MonthlyCalendarGridProps> = ({
                   }}
                   className={`px-2.5 py-2 rounded-xl border-l-4 text-xs font-extrabold space-y-1 ${
                     ev.isTask && ev.isCompleted ? 'opacity-65 line-through' : ''
-                  } ${isNewFromPartner(ev.updatedAt, ev.createdBy) ? 'ring-2 ring-rose-400 shadow-xs' : ''}`}
+                  } ${isNewFromPartner(ev.updatedAt, ev.updatedBy || ev.createdBy) ? 'ring-2 ring-rose-400 shadow-xs' : ''}`}
                 >
                   <div className="flex items-center justify-between gap-1.5 flex-wrap">
                     <div className="flex items-center gap-1.5 flex-wrap">
@@ -663,7 +663,7 @@ export const MonthlyCalendarGrid: React.FC<MonthlyCalendarGridProps> = ({
                           🔒限定
                         </span>
                       )}
-                      {isNewFromPartner(ev.updatedAt, ev.createdBy) && (
+                      {isNewFromPartner(ev.updatedAt, ev.updatedBy || ev.createdBy) && (
                         <span className="px-1.5 py-0.2 rounded-full bg-rose-500 text-white text-[10px] font-black shrink-0 animate-pulse">
                           🆕 新着
                         </span>
@@ -909,7 +909,7 @@ export const MonthlyCalendarGrid: React.FC<MonthlyCalendarGridProps> = ({
                       >
                         <div className="flex items-center gap-1">
                           <span>{partnerA.avatar}</span>
-                          <span>{stA ? `${stA.icon || ''}${actA?.customLabel || stA.label}` : '-'}</span>
+                          <span>{stA || actA?.customLabel ? `${stA?.icon || ''}${actA?.customLabel || stA?.label || ''}` : '-'}</span>
                         </div>
                         {(actA?.subCustomLabel || actA?.subStampId) && (
                           <span className="px-1.5 py-0.2 rounded bg-amber-300 text-stone-900 text-[10px] font-black shadow-2xs">
@@ -951,7 +951,7 @@ export const MonthlyCalendarGrid: React.FC<MonthlyCalendarGridProps> = ({
                       >
                         <div className="flex items-center gap-1">
                           <span>{partnerB.avatar}</span>
-                          <span>{stB ? `${stB.icon || ''}${actB?.customLabel || stB.label}` : '-'}</span>
+                          <span>{stB || actB?.customLabel ? `${stB?.icon || ''}${actB?.customLabel || stB?.label || ''}` : '-'}</span>
                         </div>
                         {(actB?.subCustomLabel || actB?.subStampId) && (
                           <span className="px-1.5 py-0.2 rounded bg-amber-300 text-stone-900 text-[10px] font-black shadow-2xs">
@@ -1007,7 +1007,7 @@ export const MonthlyCalendarGrid: React.FC<MonthlyCalendarGridProps> = ({
                           store.metadata
                         );
                         const isFromOther = ev.createdBy === otherPartnerId;
-                        const unreadForMe = isNewFromPartner(ev.updatedAt, ev.createdBy);
+                        const unreadForMe = isNewFromPartner(ev.updatedAt, ev.updatedBy || ev.createdBy);
                         return (
                           <div
                             key={ev.id}
@@ -1192,8 +1192,8 @@ export const MonthlyCalendarGrid: React.FC<MonthlyCalendarGridProps> = ({
                 <div className="flex-1 flex flex-col gap-[2px] min-w-0">
                   {visibleEvents.map((ev) => {
                     const cat = resolveCategoryInfo(ev.categoryId, store.categories, store.metadata);
-                    const unreadForOther = isUnreadByPartner(ev.updatedAt, ev.createdBy);
-                    const unreadForMe = isNewFromPartner(ev.updatedAt, ev.createdBy);
+                    const unreadForOther = isUnreadByPartner(ev.updatedAt, ev.updatedBy || ev.createdBy);
+                    const unreadForMe = isNewFromPartner(ev.updatedAt, ev.updatedBy || ev.createdBy);
 
                     return (
                       <div

@@ -73,8 +73,8 @@ export const PartnerEventsModal: React.FC<PartnerEventsModalProps> = ({
       if (!ev || ev.deletedAt || ev.isTask) continue;
       // 🔒 操作者限定プライベート予定＆個人タスク：相手の秘密予定・タスクは相手の予定一覧にも絶対に表示しない
       if (!isEventVisibleToPartner(ev, activePartner)) continue;
-      // 相手が作成した予定、もしくは相手専用カテゴリの予定
-      if (ev.createdBy === otherPartnerId) {
+      // 相手が作成または更新した予定
+      if ((ev.updatedBy || ev.createdBy) === otherPartnerId) {
         const updatedMs = Date.parse(ev.updatedAt || ev.createdAt) || 0;
         const isNew = updatedMs > myLastSeenMs;
         list.push({ event: ev, isNew, updatedMs });

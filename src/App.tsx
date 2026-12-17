@@ -498,7 +498,7 @@ export const App: React.FC = () => {
       try {
         inviteKeyFromHash = decodeURIComponent(window.location.hash.slice(5)).trim();
         window.history.replaceState(
-          null,
+          window.history.state,
           '',
           window.location.pathname + window.location.search
         );
@@ -788,6 +788,7 @@ export const App: React.FC = () => {
 
       // 合言葉認証済みの端末のみクラウドから最新データを自動マージ取得 ＋ Googleカレンダー双方向同期
       const initialCfg = loadSyncConfig();
+      setSyncConfig(initialCfg);
       let currentWorkingStore = nextStore;
       if (initialCfg.enabled && initialCfg.githubToken && !cloudSyncInFlightRef.current) {
         cloudSyncInFlightRef.current = true;
@@ -817,6 +818,12 @@ export const App: React.FC = () => {
         } finally {
           cloudSyncInFlightRef.current = false;
           endSync();
+          if (mounted && cloudSyncPendingRef.current) {
+            cloudSyncPendingRef.current = false;
+            setTimeout(() => {
+              void runSerializedCloudSyncRef.current();
+            }, 250);
+          }
         }
       }
 
@@ -880,6 +887,12 @@ export const App: React.FC = () => {
                 // ignore
               } finally {
                 cloudSyncInFlightRef.current = false;
+                if (mounted && cloudSyncPendingRef.current) {
+                  cloudSyncPendingRef.current = false;
+                  setTimeout(() => {
+                    void runSerializedCloudSyncRef.current();
+                  }, 250);
+                }
               }
             }
           }
@@ -918,7 +931,9 @@ export const App: React.FC = () => {
     const isWelcomeEnabled = welcomeCfg ? welcomeCfg.enabled : true;
     if (isWelcomeEnabled) {
       const todayStr = getLocalTodayStr();
-      if (welcomeCfg?.lastShownDate !== todayStr) {
+      const shouldShow =
+        welcomeCfg?.mode === 'always' || welcomeCfg?.lastShownDate !== todayStr;
+      if (shouldShow) {
         openWelcomeModal();
       }
     }
@@ -932,6 +947,7 @@ export const App: React.FC = () => {
   const gcalSyncInFlightRef = useRef<boolean>(false);
   const gcalSyncPendingRef = useRef<boolean>(false);
   const mirrorFollowUpUsedRef = useRef<boolean>(false);
+  const runSerializedCloudSyncRef = useRef<() => Promise<void>>(async () => {});
   const runSerializedGoogleSyncRef = useRef<() => Promise<void>>(async () => {});
   const shiftPushTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
   const lastFocusGoogleSyncAtRef = useRef<number>(Date.now());
@@ -993,6 +1009,10 @@ export const App: React.FC = () => {
     }
   }, [beginSync, endSync, sessionPassword, setStore, syncConfig]);
 
+  useEffect(() => {
+    runSerializedCloudSyncRef.current = runSerializedCloudSync;
+  }, [runSerializedCloudSync]);
+
   const runSerializedGoogleSync = useCallback(async () => {
     if (gcalSyncInFlightRef.current) {
       gcalSyncPendingRef.current = true;
@@ -1027,8 +1047,9 @@ export const App: React.FC = () => {
       );
       const latestNow = latestStoreRef.current;
       const safeAfterGcal = mergeCalendarStores(latestNow, gcalRes.nextStore);
-      // 通信中（in-flight）にユーザーがローカルで完了・編集・削除したタスク／予定は絶対に古いGoogle応答で上書きしない
+      // 通信中（in-flight）にユーザーがローカルで完了・編集・削除したタスク／予定／シフトは絶対に古いGoogle応答で上書きしない
       const reconciledEvents = { ...safeAfterGcal.events };
+      const reconciledShifts = { ...safeAfterGcal.shifts };
       let hasInFlightLocalEdit = false;
       for (const [evId, curEv] of Object.entries(latestNow.events || {})) {
         const beforeEv = snapshotAtStart.events?.[evId];
@@ -1063,6 +1084,25 @@ export const App: React.FC = () => {
           };
         }
       }
+      for (const [sId, curShift] of Object.entries(latestNow.shifts || {})) {
+        const beforeShift = snapshotAtStart.shifts?.[sId];
+        const changedDuringSync =
+          !beforeShift ||
+          curShift.updatedAt !== beforeShift.updatedAt ||
+          Boolean(curShift.deletedAt) !== Boolean(beforeShift.deletedAt);
+        if (changedDuringSync) {
+          hasInFlightLocalEdit = true;
+          const syncedShift = reconciledShifts[sId];
+          reconciledShifts[sId] = {
+            ...curShift,
+            googleEventIds: {
+              ...(syncedShift?.googleEventIds || {}),
+              ...(curShift.googleEventIds || {}),
+            },
+            googleCalSynced: false,
+          };
+        }
+      }
       if (hasInFlightLocalEdit) {
         gcalSyncPendingRef.current = true;
       }
@@ -1075,6 +1115,7 @@ export const App: React.FC = () => {
       const finalAfterGcal: CalendarDataStore = {
         ...safeAfterGcal,
         events: reconciledEvents,
+        shifts: reconciledShifts,
       };
       setStore(finalAfterGcal);
       if (finalAfterGcal.metadata?.googleCalendarSyncConfig) {
@@ -1460,12 +1501,6 @@ export const App: React.FC = () => {
       const existing = curStore.shifts[shiftId];
       const activeExisting = existing && !existing.deletedAt ? existing : undefined;
 
-      const defaultStampId = activeExisting?.stampId
-        ? activeExisting.stampId
-        : patch.isHolidayWork || (patch.holidayWorkHours && patch.holidayWorkHours > 0)
-        ? 'shift_hol_work'
-        : '';
-
       const isPatchHw = Boolean(
         patch.isHolidayWork ||
         (patch.holidayWorkMinutes !== undefined && patch.holidayWorkMinutes > 0) ||
@@ -1476,7 +1511,17 @@ export const App: React.FC = () => {
         (patch.overtimeHours !== undefined && patch.overtimeHours > 0)
       );
 
+      // 廃止済みの legacy stampId('shift_hol_work') は使わず、シフト未登録日の休出は customLabel:'休日出勤' として扱う
+      const existingStampValid =
+        activeExisting?.stampId && activeExisting.stampId !== 'shift_hol_work'
+          ? activeExisting.stampId
+          : '';
+      const defaultStampId = existingStampValid;
+
       const cleanPatch: Partial<ShiftEntry> = { ...patch };
+      if (!existingStampValid && isPatchHw && !activeExisting?.customLabel && !patch.customLabel) {
+        cleanPatch.customLabel = '休日出勤';
+      }
       if (isPatchHw && patch.overtimeMinutes === undefined) {
         cleanPatch.overtimeMinutes = 0;
         cleanPatch.overtimeHours = 0;
@@ -1501,9 +1546,27 @@ export const App: React.FC = () => {
         id: shiftId,
         date: dateStr,
         partnerId,
+        stampId:
+          (cleanPatch.stampId !== undefined ? cleanPatch.stampId : existingStampValid) || '',
         updatedAt: nowIso,
         deletedAt: null,
       };
+
+      // シフト未登録日に休出だけ入れて0分にリセットした場合は、幽霊「シフ」バッジを残さず削除扱いとする
+      const isOnlyGhostHolidayWork =
+        !nextShift.stampId &&
+        (!nextShift.customLabel || nextShift.customLabel === '休日出勤') &&
+        getShiftOvertimeMinutes(nextShift) === 0 &&
+        getShiftHolidayWorkMinutes(nextShift) === 0 &&
+        !nextShift.isHolidayWork &&
+        !nextShift.subStampId &&
+        !nextShift.subCustomLabel &&
+        !nextShift.memo?.trim();
+      if (isOnlyGhostHolidayWork) {
+        nextShift.deletedAt = nowIso;
+        nextShift.customLabel = undefined;
+        nextShift.googleCalSynced = false;
+      }
 
       // 💡 ユーザー要望：登録日（今日）より後の未来日の残業・休日出勤は、固定で仮残業（未確定）にする！
       const todayStr = getLocalTodayStr();
@@ -1654,23 +1717,28 @@ export const App: React.FC = () => {
     (newShifts: ShiftEntry[], newEvents: ScheduleEvent[], summaryMsg: string) => {
       const curStore = latestStoreRef.current;
       const nextShifts = { ...curStore.shifts };
+      const stampLookup = new Map((curStore.stamps || []).map((st) => [st.id, st]));
       for (const s of newShifts) {
         const prev = curStore.shifts[s.id];
         const activePrev = prev && !prev.deletedAt ? prev : undefined;
+        const incomingStamp = s.stampId ? stampLookup.get(s.stampId) : undefined;
+        const incomingIsHoliday = Boolean(incomingStamp?.isHoliday);
         nextShifts[s.id] = {
           ...(activePrev || {}),
           ...s,
-          overtimeMinutes: s.overtimeMinutes ?? activePrev?.overtimeMinutes,
-          overtimeHours: s.overtimeHours ?? activePrev?.overtimeHours,
-          overtimeStartTime: s.overtimeStartTime ?? activePrev?.overtimeStartTime,
-          overtimeEndTime: s.overtimeEndTime ?? activePrev?.overtimeEndTime,
-          isTentativeOvertime: s.isTentativeOvertime ?? activePrev?.isTentativeOvertime,
-          overtimeStatus: s.overtimeStatus ?? activePrev?.overtimeStatus,
-          isHolidayWork: s.isHolidayWork ?? activePrev?.isHolidayWork,
-          holidayWorkMinutes: s.holidayWorkMinutes ?? activePrev?.holidayWorkMinutes,
-          holidayWorkHours: s.holidayWorkHours ?? activePrev?.holidayWorkHours,
-          isTentativeHolidayWork: s.isTentativeHolidayWork ?? activePrev?.isTentativeHolidayWork,
-          holidayWorkStatus: s.holidayWorkStatus ?? activePrev?.holidayWorkStatus,
+          // スタンプ一致で上書きしたときに以前の古い customLabel が残らないよう明示上書き
+          customLabel: s.customLabel !== undefined ? s.customLabel : s.stampId ? undefined : activePrev?.customLabel,
+          overtimeMinutes: incomingIsHoliday ? 0 : s.overtimeMinutes ?? activePrev?.overtimeMinutes,
+          overtimeHours: incomingIsHoliday ? 0 : s.overtimeHours ?? activePrev?.overtimeHours,
+          overtimeStartTime: incomingIsHoliday ? undefined : s.overtimeStartTime ?? activePrev?.overtimeStartTime,
+          overtimeEndTime: incomingIsHoliday ? undefined : s.overtimeEndTime ?? activePrev?.overtimeEndTime,
+          isTentativeOvertime: incomingIsHoliday ? false : s.isTentativeOvertime ?? activePrev?.isTentativeOvertime,
+          overtimeStatus: incomingIsHoliday ? 'confirmed' : s.overtimeStatus ?? activePrev?.overtimeStatus,
+          isHolidayWork: incomingIsHoliday ? false : s.isHolidayWork ?? activePrev?.isHolidayWork,
+          holidayWorkMinutes: incomingIsHoliday ? 0 : s.holidayWorkMinutes ?? activePrev?.holidayWorkMinutes,
+          holidayWorkHours: incomingIsHoliday ? 0 : s.holidayWorkHours ?? activePrev?.holidayWorkHours,
+          isTentativeHolidayWork: incomingIsHoliday ? false : s.isTentativeHolidayWork ?? activePrev?.isTentativeHolidayWork,
+          holidayWorkStatus: incomingIsHoliday ? 'confirmed' : s.holidayWorkStatus ?? activePrev?.holidayWorkStatus,
           subStampId: s.subStampId ?? activePrev?.subStampId,
           subCustomLabel: s.subCustomLabel ?? activePrev?.subCustomLabel,
           subStartTime: s.subStartTime ?? activePrev?.subStartTime,
@@ -2119,8 +2187,8 @@ export const App: React.FC = () => {
         }
 
         const isTentative = Boolean(
-          (otMin > 0 && s.isTentativeOvertime) ||
-          (hwMin > 0 && s.isTentativeHolidayWork)
+          (otMin > 0 && (s.isTentativeOvertime || s.overtimeStatus === 'tentative')) ||
+          (hwMin > 0 && (s.isTentativeHolidayWork || s.holidayWorkStatus === 'tentative'))
         );
 
         if (isTentative) {
@@ -2192,7 +2260,7 @@ export const App: React.FC = () => {
       if (ev.deletedAt || ev.isTask) continue;
       // 🔒 個人限定予定・タスクは相手に見えないため相手の未確認件数に含めない
       if (getEffectivePrivateFor(ev)) continue;
-      if (ev.createdBy === activePartner && (Date.parse(ev.updatedAt) || 0) > otherSeenMs) {
+      if ((ev.updatedBy || ev.createdBy) === activePartner && (Date.parse(ev.updatedAt) || 0) > otherSeenMs) {
         count++;
       }
     }
@@ -2209,7 +2277,7 @@ export const App: React.FC = () => {
       if (!ev || ev.deletedAt || ev.isTask) continue;
       // 🔒 操作者限定プライベート予定＆個人タスク：他人の秘密予定・タスクは新着カウントにも含めない
       if (!isEventVisibleToPartner(ev, activePartner)) continue;
-      if (ev.createdBy === otherId && (Date.parse(ev.updatedAt || ev.createdAt) || 0) > mySeenMs) {
+      if ((ev.updatedBy || ev.createdBy) === otherId && (Date.parse(ev.updatedAt || ev.createdAt) || 0) > mySeenMs) {
         count++;
       }
     }
@@ -2972,11 +3040,13 @@ export const App: React.FC = () => {
                     ...curStore.metadata.partners.partnerA,
                     name: nameA,
                     avatar: avatarA,
+                    profileUpdatedAt: nowIso,
                   },
                   partnerB: {
                     ...curStore.metadata.partners.partnerB,
                     name: nameB,
                     avatar: avatarB,
+                    profileUpdatedAt: nowIso,
                   },
                 },
                 updatedAt: nowIso,
@@ -3119,7 +3189,15 @@ export const App: React.FC = () => {
             setOpenEventFormDirectly(false);
             replaceNavLayer('dayDetail');
           }}
-          onOpenTasks={() => {
+          onOpenTasks={(targetDate?: string) => {
+            if (targetDate) {
+              const [ny, nm] = targetDate.split('-').map(Number);
+              if (ny && nm) {
+                setYear(ny);
+                setMonth(nm);
+              }
+              setSelectedDate(targetDate);
+            }
             setSearchModalOpen(false);
             setTaskManagerOpen(true);
             replaceNavLayer('taskManager');

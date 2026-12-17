@@ -680,8 +680,9 @@ function syncCalendarEvents_(payload) {
   var startRange = new Date(now.getFullYear(), now.getMonth(), now.getDate() - pastDays - 1, 0, 0, 0);
   var endRange = new Date(now.getFullYear(), now.getMonth(), now.getDate() + futureDays + 1, 23, 59, 59);
 
-  // 1. 期間内のGoogleカレンダー予定を一括取得してインデックス化
+  // 1. 期間内のGoogleカレンダー予定を一括取得してインデックス化（繰り返し予定は日付付きIDでも登録して正確な回を特定）
   var existingEvents = cal.getEvents(startRange, endRange);
+  var calTz = cal.getTimeZone() || Session.getScriptTimeZone() || 'Asia/Tokyo';
   var byPairCalId = {};
   var byGoogleId = {};
 
@@ -689,6 +690,13 @@ function syncCalendarEvents_(payload) {
     var gev = existingEvents[i];
     var gid = gev.getId();
     byGoogleId[gid] = gev;
+    try {
+      if (gev.isRecurringEvent && gev.isRecurringEvent()) {
+        var recStart = gev.isAllDayEvent() ? gev.getAllDayStartDate() : gev.getStartTime();
+        var recDateStr = Utilities.formatDate(recStart, calTz, 'yyyy-MM-dd');
+        byGoogleId[gid + '__' + recDateStr] = gev;
+      }
+    } catch (ignore) {}
     var pId = '';
     try {
       pId = gev.getTag('paircal_id') || '';
@@ -818,6 +826,7 @@ function syncCalendarEvents_(payload) {
           }
         }
         if ((targetEv.getDescription() || '') !== fullDesc) targetEv.setDescription(fullDesc);
+        if (item.reminderMinutes !== undefined) applyReminderIfNeeded_(targetEv, item.reminderMinutes);
       } else {
         if (allDayEndExclusive) {
           targetEv = cal.createAllDayEvent(titleText, allDayDate, allDayEndExclusive, { description: fullDesc });
@@ -862,6 +871,7 @@ function syncCalendarEvents_(payload) {
           targetEv.setTime(startDt, endDt);
         }
         if ((targetEv.getDescription() || '') !== fullDesc) targetEv.setDescription(fullDesc);
+        if (item.reminderMinutes !== undefined) applyReminderIfNeeded_(targetEv, item.reminderMinutes);
       } else {
         targetEv = cal.createEvent(titleText, startDt, endDt, { description: fullDesc });
         try { targetEv.setTag('paircal_id', item.id); } catch (ignore) {}
@@ -1104,7 +1114,7 @@ function syncGoogleTasks_(payload) {
         var hasDiff = curTitle !== titleText ||
           curStatus !== wantCompleted ||
           curNotes !== fullNotes ||
-          (wantDueDate && curDueDate !== wantDueDate);
+          curDueDate !== wantDueDate;
 
         if (hasDiff) {
           // 読み取り専用プロパティ(etag/selfLink/links/updated/position/hidden等)を除いた最小リソースで更新
@@ -1116,8 +1126,8 @@ function syncGoogleTasks_(payload) {
           };
           if (dueIso) {
             resObj.due = dueIso;
-          } else if (target.task.due) {
-            resObj.due = target.task.due;
+          } else {
+            resObj.due = null;
           }
           if (wantCompleted) {
             resObj.completed = target.task.completed || item.updatedAt || new Date().toISOString();
@@ -2226,6 +2236,8 @@ export async function syncWithGoogleCalendar(
         const existingGId = ev.googleEventIds?.[target.key] || (target.key === 'partnerA' ? ev.googleEventId : undefined);
         if (!existingGId) return false;
         if (ev.deletedAt) return true;
+        // Googleカレンダー経由で取り込んだ買い物アイテムは、削除されない限りGoogleカレンダー側から勝手に消さない
+        if (ev.isShoppingItem && ev.syncedFromGoogle) return false;
         return !shouldSyncEventToTarget(ev, target.key, hasSharedCal);
       })
       .map((ev) => ({
@@ -2306,9 +2318,12 @@ export async function syncWithGoogleCalendar(
     const taskDeletions = target.syncTasks
       ? Object.values(nextEvents)
           .filter((ev) => {
-            if (!ev || !ev.isTask || !ev.deletedAt) return false;
-            if (!shouldSyncTaskWithTarget(ev, target.key, target.defaultCreator)) return false;
-            return Boolean(getTaskGoogleIdForTarget(ev, taskTargetKey));
+            if (!ev || !ev.isTask) return false;
+            const existingTaskId = getTaskGoogleIdForTarget(ev, taskTargetKey);
+            if (!existingTaskId) return false;
+            // 削除済み または 買い物→個人タスク化で相手側対象外になったタスクをGoogle ToDoから削除
+            if (ev.deletedAt) return shouldSyncTaskWithTarget(ev, target.key, target.defaultCreator) || Boolean(existingTaskId);
+            return !shouldSyncTaskWithTarget(ev, target.key, target.defaultCreator);
           })
           .map((ev) => ({
             id: ev.id,
@@ -2372,7 +2387,7 @@ export async function syncWithGoogleCalendar(
         const postToGas = async (payloadObj: Record<string, unknown>) => {
           const reqController = typeof AbortController !== 'undefined' ? new AbortController() : null;
           const reqTimeoutId = reqController
-            ? globalThis.setTimeout(() => reqController.abort(), 20_000)
+            ? globalThis.setTimeout(() => reqController.abort(), 45_000)
             : null;
           try {
             const r = await fetch(item.target.gasUrl, {
@@ -2396,27 +2411,60 @@ export async function syncWithGoogleCalendar(
           }
         };
 
-        let attempt = await postToGas({
-          action: 'sync',
-          calendarId: item.target.calendarId,
-          pastDays,
-          futureDays,
-          syncTasks: item.target.syncTasks,
-          upserts: item.upserts,
-          deletions: item.deletions,
-          taskUpserts: item.taskUpserts,
-          taskDeletions: item.taskDeletions,
-        });
+        // 大量シフト・予定（25件超）の初回送信時は25件ずつ分割してタイムアウトを回避
+        const CHUNK_SIZE = 25;
+        let preMergedMapping: Record<string, string> = {};
+        let remainingUpserts = item.upserts;
+        let preChunkError: Error | null = null;
+        if (item.upserts.length > CHUNK_SIZE) {
+          for (let offset = 0; offset < item.upserts.length - CHUNK_SIZE; offset += CHUNK_SIZE) {
+            const chunk = item.upserts.slice(offset, offset + CHUNK_SIZE);
+            const chunkRes = await postToGas({
+              action: 'sync',
+              calendarId: item.target.calendarId,
+              pastDays,
+              futureDays,
+              syncTasks: false,
+              upserts: chunk,
+              deletions: offset === 0 ? item.deletions : [],
+              taskUpserts: [],
+              taskDeletions: [],
+            });
+            if (chunkRes.error || !chunkRes.data) {
+              preChunkError = chunkRes.error || new Error('Googleカレンダー分割同期エラー');
+              break;
+            }
+            Object.assign(preMergedMapping, chunkRes.data.pushedMapping || chunkRes.data.idMap || {});
+          }
+          if (!preChunkError) {
+            const lastOffset = Math.floor((item.upserts.length - 1) / CHUNK_SIZE) * CHUNK_SIZE;
+            remainingUpserts = item.upserts.slice(lastOffset);
+          }
+        }
 
-        // 旧GASで「時間指定イベント→終日イベント」更新時に「終日の予定ではありません。」で落ちた場合、
-        // 既存のgoogleEventId付き終日upsertを「削除＋新規作成」に切り替えて自動リトライ（カレンダー＆ToDo両方復旧！）
+        let attempt = preChunkError
+          ? { data: null as GasSyncResponse | null, error: preChunkError }
+          : await postToGas({
+              action: 'sync',
+              calendarId: item.target.calendarId,
+              pastDays,
+              futureDays,
+              syncTasks: item.target.syncTasks,
+              upserts: remainingUpserts,
+              deletions: item.upserts.length > CHUNK_SIZE ? [] : item.deletions,
+              taskUpserts: item.taskUpserts,
+              taskDeletions: item.taskDeletions,
+            });
+
+        // 旧GASで「終日 ⇔ 時間指定」更新時に「終日の予定ではありません。」で落ちた場合、
+        // googleEventId付きの既存upsertを両方向とも「削除＋新規作成」に切り替えて自動リトライ（カレンダー＆ToDo両方復旧！）
         if (
           attempt.error &&
           /終日の予定ではありません|all-day/i.test(attempt.error.message || '')
         ) {
           const extraDels = [...item.deletions];
-          const safeUpserts = item.upserts.map((u) => {
-            if ((u.isAllDay || !u.startTime) && u.googleEventId) {
+          const safeUpserts = remainingUpserts.map((u) => {
+            if (u.googleEventId) {
               extraDels.push({
                 id: u.id,
                 paircalId: u.id,
@@ -2455,6 +2503,9 @@ export async function syncWithGoogleCalendar(
             taskDeletions: item.taskDeletions,
           });
           if (!tasksOnly.error && tasksOnly.data) {
+            if (Object.keys(preMergedMapping).length > 0) {
+              tasksOnly.data.pushedMapping = { ...preMergedMapping, ...(tasksOnly.data.pushedMapping || {}) };
+            }
             return {
               ...item,
               upserts: [],
@@ -2474,6 +2525,9 @@ export async function syncWithGoogleCalendar(
             calendarFallback: false,
           };
         }
+        if (Object.keys(preMergedMapping).length > 0) {
+          attempt.data.pushedMapping = { ...preMergedMapping, ...(attempt.data.pushedMapping || {}) };
+        }
         return { ...item, data: attempt.data, error: null as Error | null, calendarFallback: false };
       } catch (err) {
         const isAbort = err instanceof Error && err.name === 'AbortError';
@@ -2481,7 +2535,7 @@ export async function syncWithGoogleCalendar(
           ...item,
           data: null as GasSyncResponse | null,
           error: isAbort
-            ? new Error('Googleカレンダー同期がタイムアウトしました（20秒）')
+            ? new Error('Googleカレンダー同期がタイムアウトしました（45秒）')
             : err instanceof Error
             ? err
             : new Error(String(err)),
@@ -2492,6 +2546,8 @@ export async function syncWithGoogleCalendar(
   );
 
   const failedTargetLabels: string[] = [];
+  let primaryTargetError: Error | null = null;
+  let succeededTargetCount = 0;
   for (const fetched of fetchedResults) {
     const { target, deletions, upserts, taskDeletions, taskUpserts, data, error, calendarFallback } = fetched;
     if (calendarFallback) {
@@ -2502,17 +2558,20 @@ export async function syncWithGoogleCalendar(
       );
     }
     if (error || !data) {
-      if (target.key !== 'partnerA') {
-        allTargetsSucceeded = false;
-        failedTargetLabels.push(
-          target.key === 'partnerB'
-            ? store.metadata?.partners?.partnerB?.name || 'partnerB'
-            : '共有'
-        );
-        continue;
+      allTargetsSucceeded = false;
+      failedTargetLabels.push(
+        target.key === 'partnerA'
+          ? store.metadata?.partners?.partnerA?.name || 'ゆうと'
+          : target.key === 'partnerB'
+          ? store.metadata?.partners?.partnerB?.name || 'さや'
+          : '共有'
+      );
+      if (target.key === 'partnerA') {
+        primaryTargetError = error || new Error('Googleカレンダー同期中にエラーが発生しました');
       }
-      throw error || new Error('Googleカレンダー同期中にエラーが発生しました');
+      continue;
     }
+    succeededTargetCount++;
 
     // 2. Googleカレンダー側で採番された googleEventId をペアカレ側のイベントに記録
     const mapping = data.pushedMapping || data.idMap || {};
@@ -3451,6 +3510,10 @@ export async function syncWithGoogleCalendar(
       updatedWinner.googleTaskSynced = computeGlobalTaskSynced(updatedWinner, winnerMaps.syncedBy);
       nextEvents[winner.id] = updatedWinner;
     }
+  }
+
+  if (succeededTargetCount === 0 && primaryTargetError) {
+    throw primaryTargetError;
   }
 
   const nowIso = new Date().toISOString();

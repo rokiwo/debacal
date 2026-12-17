@@ -171,7 +171,18 @@ export const WidgetCompactView: React.FC<WidgetCompactViewProps> = ({
     }
     const mySh = activePartner === 'partnerA' ? shA : shB;
     if (mySh) {
-      currentMonthExtraMinutes += getShiftOvertimeMinutes(mySh) + getShiftHolidayWorkMinutes(mySh);
+      let otMin = getShiftOvertimeMinutes(mySh);
+      const hwMin = getShiftHolidayWorkMinutes(mySh);
+      if (hwMin > 0 && otMin > 0 && (mySh.isHolidayWork || otMin === hwMin)) {
+        otMin = 0;
+      }
+      const isTent = Boolean(
+        (otMin > 0 && (mySh.isTentativeOvertime || mySh.overtimeStatus === 'tentative')) ||
+        (hwMin > 0 && (mySh.isTentativeHolidayWork || mySh.holidayWorkStatus === 'tentative'))
+      );
+      if (!isTent) {
+        currentMonthExtraMinutes += otMin + hwMin;
+      }
     }
   }
   const currentMonthExtraFormatted = formatMinutesToJa(currentMonthExtraMinutes);
@@ -437,10 +448,10 @@ export const WidgetCompactView: React.FC<WidgetCompactViewProps> = ({
                         )}
                       </div>
                       <div className="text-sm font-black mt-0.5 flex flex-wrap items-center gap-1">
-                        {(stampA || !hasExtraA) && (
+                        {(stampA || shiftA?.customLabel || !hasExtraA) && (
                           <span>
-                            {stampA
-                              ? `${stampA.icon || ''} ${shiftA?.customLabel || stampA.label}`
+                            {stampA || shiftA?.customLabel
+                              ? `${stampA?.icon || ''} ${shiftA?.customLabel || stampA?.label || ''}`
                               : 'シフト未登録'}
                           </span>
                         )}
@@ -495,10 +506,10 @@ export const WidgetCompactView: React.FC<WidgetCompactViewProps> = ({
                         )}
                       </div>
                       <div className="text-sm font-black mt-0.5 flex flex-wrap items-center gap-1">
-                        {(stampB || !hasExtraB) && (
+                        {(stampB || shiftB?.customLabel || !hasExtraB) && (
                           <span>
-                            {stampB
-                              ? `${stampB.icon || ''} ${shiftB?.customLabel || stampB.label}`
+                            {stampB || shiftB?.customLabel
+                              ? `${stampB?.icon || ''} ${shiftB?.customLabel || stampB?.label || ''}`
                               : 'シフト未登録'}
                           </span>
                         )}

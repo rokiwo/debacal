@@ -218,12 +218,50 @@ export function mergeCalendarStores(
   local: CalendarDataStore,
   remote: CalendarDataStore
 ): CalendarDataStore {
-  // 1. シフトのマージ（IDごと）
+  // 1. シフトのマージ（IDごと：googleEventIds を欠落させずに統合）
   const mergedShifts: Record<string, ShiftEntry> = { ...local.shifts };
   for (const [id, remoteShift] of Object.entries(remote.shifts || {})) {
     const localShift = mergedShifts[id];
-    if (!localShift || toTimeMs(remoteShift.updatedAt) > toTimeMs(localShift.updatedAt)) {
+    if (!localShift) {
       mergedShifts[id] = remoteShift;
+      continue;
+    }
+    const remoteIsNewer = toTimeMs(remoteShift.updatedAt) > toTimeMs(localShift.updatedAt);
+    const primary = remoteIsNewer ? remoteShift : localShift;
+    const secondary = remoteIsNewer ? localShift : remoteShift;
+    const primaryClearedCalIds =
+      primary.googleCalSynced === true &&
+      (!primary.googleEventIds || Object.keys(primary.googleEventIds).length === 0);
+    const keepSecondaryCalIds = primary.deletedAt ? !primary.googleCalSynced : !primaryClearedCalIds;
+    const mergedShiftGIds =
+      primary.googleEventIds || (keepSecondaryCalIds && secondary.googleEventIds)
+        ? {
+            ...(keepSecondaryCalIds ? secondary.googleEventIds || {} : {}),
+            ...(primary.googleEventIds || {}),
+          }
+        : undefined;
+    mergedShifts[id] = {
+      ...primary,
+      googleEventIds:
+        mergedShiftGIds && Object.keys(mergedShiftGIds).length > 0 ? mergedShiftGIds : undefined,
+      googleCalSynced:
+        primary.googleCalSynced === false
+          ? false
+          : Boolean(primary.googleCalSynced || secondary.googleCalSynced),
+    };
+  }
+
+  // 90日以上前の削除済みシフト（Google同期済み）を自動パージして肥大化を防止
+  const TOMBSTONE_TTL_MS = 90 * 24 * 60 * 60 * 1000;
+  const nowMs = Date.now();
+  for (const [id, s] of Object.entries(mergedShifts)) {
+    if (
+      s?.deletedAt &&
+      nowMs - toTimeMs(s.deletedAt) > TOMBSTONE_TTL_MS &&
+      s.googleCalSynced !== false &&
+      (!s.googleEventIds || Object.keys(s.googleEventIds).length === 0)
+    ) {
+      delete mergedShifts[id];
     }
   }
 
@@ -386,6 +424,22 @@ export function mergeCalendarStores(
     };
   }
 
+  // 90日以上前の削除済み予定・タスク（Google同期済み）を自動パージして肥大化を防止
+  for (const [id, ev] of Object.entries(mergedEvents)) {
+    if (
+      ev?.deletedAt &&
+      nowMs - toTimeMs(ev.deletedAt) > TOMBSTONE_TTL_MS &&
+      ev.googleCalSynced !== false &&
+      ev.googleTaskSynced !== false &&
+      !ev.googleEventId &&
+      (!ev.googleEventIds || Object.keys(ev.googleEventIds).length === 0) &&
+      !ev.googleTaskId &&
+      (!ev.googleTaskIds || Object.keys(ev.googleTaskIds).length === 0)
+    ) {
+      delete mergedEvents[id];
+    }
+  }
+
   // 3. すれ違いサポートアイコン（日付ごと）のマージ
   const mergedSupports: Record<string, DaySupportEntry> = { ...(local.daySupports || {}) };
   for (const [date, remoteSup] of Object.entries(remote.daySupports || {})) {
@@ -463,7 +517,26 @@ export function mergeCalendarStores(
     if (!remP) return locP;
     if (!locP) return remP;
 
-    // もしローカルのアバターがデフォルト以外にカスタマイズされていて、リモートがデフォルトならローカルを優先
+    const lastSeen =
+      toTimeMs(remP.lastSeenAt) > toTimeMs(locP.lastSeenAt)
+        ? remP.lastSeenAt
+        : locP.lastSeenAt;
+
+    // 専用の profileUpdatedAt がある場合はそれを最優先（Google同期や既読時刻で上書きされない＆初期値への戻しも可能）
+    const locProfMs = toTimeMs(locP.profileUpdatedAt);
+    const remProfMs = toTimeMs(remP.profileUpdatedAt);
+    if (locProfMs > 0 || remProfMs > 0) {
+      const winner = remProfMs > locProfMs ? remP : locP;
+      return {
+        ...winner,
+        name: winner.name || defaultName,
+        avatar: winner.avatar || defaultAvatar,
+        lastSeenAt: lastSeen,
+        profileUpdatedAt: winner.profileUpdatedAt,
+      };
+    }
+
+    // 後方互換：profileUpdatedAt 未設定の旧データ同士のマージ
     const locCustom = locP.avatar && locP.avatar !== defaultAvatar;
     const remCustom = remP.avatar && remP.avatar !== defaultAvatar;
 
@@ -475,7 +548,6 @@ export function mergeCalendarStores(
     } else if (!locCustom && remCustom) {
       chosenAvatar = remP.avatar;
     } else {
-      // 両方カスタムまたは両方デフォルトの場合は更新時刻が新しい方を優先
       chosenAvatar =
         toTimeMs(remoteMeta?.updatedAt) > toTimeMs(localMeta?.updatedAt)
           ? remP.avatar || locP.avatar || defaultAvatar
@@ -492,11 +564,6 @@ export function mergeCalendarStores(
           ? remP.name || locP.name || defaultName
           : locP.name || remP.name || defaultName;
     }
-
-    const lastSeen =
-      toTimeMs(remP.lastSeenAt) > toTimeMs(locP.lastSeenAt)
-        ? remP.lastSeenAt
-        : locP.lastSeenAt;
 
     return {
       ...(toTimeMs(remoteMeta?.updatedAt) > toTimeMs(localMeta?.updatedAt) ? remP : locP),
@@ -543,10 +610,10 @@ export function mergeCalendarStores(
         ? remPush.partnerB
         : locPush.partnerB;
     mergedPush = {
-      relayUrl: (isRemPushNewer ? remPush.relayUrl : locPush.relayUrl) || locPush.relayUrl || remPush.relayUrl,
+      relayUrl: (isRemPushNewer ? remPush.relayUrl : locPush.relayUrl) ?? locPush.relayUrl ?? remPush.relayUrl,
       vapidPublicKey:
-        (isRemPushNewer ? remPush.vapidPublicKey : locPush.vapidPublicKey) ||
-        locPush.vapidPublicKey ||
+        (isRemPushNewer ? remPush.vapidPublicKey : locPush.vapidPublicKey) ??
+        locPush.vapidPublicKey ??
         remPush.vapidPublicKey,
       partnerA: mergedPartnerA,
       partnerB: mergedPartnerB,
@@ -635,7 +702,7 @@ export async function loadLocalStore(): Promise<CalendarDataStore> {
 // ローカルへデータストアを保存（IndexedDB + localStorage 両方に保存し、写真専用ストレージにも二重保存）
 export async function saveLocalStore(
   store: CalendarDataStore,
-  password?: string
+  _password?: string
 ): Promise<void> {
   // 📸 写真データがあれば専用ストレージにも即座に二重保存（クラウド同期や容量制限で消えるのを100%防止）
   const wc = store.metadata?.welcomeImageConfig;
@@ -643,22 +710,26 @@ export async function saveLocalStore(
     await saveDedicatedWelcomePhoto(wc);
   }
 
+  // localStorage(5MB上限)の容量圧迫を防ぐため、写真本体を除いた軽量版を書き込む（写真本体は専用ストレージ＋IndexedDBに保存済）
+  const lightStoreForLs: CalendarDataStore = {
+    ...store,
+    metadata: {
+      ...store.metadata,
+      welcomeImageConfig: wc
+        ? { ...wc, dataUrl: undefined, photos: undefined }
+        : undefined,
+    },
+  };
   try {
-    localStorage.setItem(LS_STORE_KEY, JSON.stringify(store));
+    localStorage.setItem(LS_STORE_KEY, JSON.stringify(lightStoreForLs));
+    // 旧バージョンの未使用暗号化キャッシュが残っていれば解放して容量を確保
+    if (localStorage.getItem(LS_ENCRYPTED_KEY)) {
+      localStorage.removeItem(LS_ENCRYPTED_KEY);
+    }
   } catch {
     // ignore quota error
   }
   await idbSet(LS_STORE_KEY, store);
-
-  if (password) {
-    try {
-      const encrypted = await encryptCalendarStore(store, password);
-      localStorage.setItem(LS_ENCRYPTED_KEY, JSON.stringify(encrypted));
-      await idbSet(LS_ENCRYPTED_KEY, encrypted);
-    } catch {
-      // ignore
-    }
-  }
 }
 
 // 保存済みパスワードハッシュの取得・設定
@@ -755,7 +826,14 @@ export async function createNewSecretGist(
   const defaults = getDefaultCloudCredentials();
   const effectivePass = password?.trim() || defaults.defaultPass;
   const effectiveToken = githubToken?.trim() || defaults.token;
-  const encrypted = await encryptCalendarStore(store, effectivePass);
+  const storeForGist: CalendarDataStore = {
+    ...store,
+    metadata: {
+      ...store.metadata,
+      welcomeImageConfig: undefined,
+    },
+  };
+  const encrypted = await encryptCalendarStore(storeForGist, effectivePass);
   const res = await fetch('https://api.github.com/gists', {
     method: 'POST',
     headers: {
@@ -782,6 +860,36 @@ export async function createNewSecretGist(
   return data.id as string;
 }
 
+// 2つのクラウド用ストア間に実質的な差分があるか比較（差分なし時の無駄なGist上書き・タイムマシン圧迫を完全防止）
+function stableCloudDigest(store: CalendarDataStore): string {
+  const normalized = {
+    shifts: store.shifts || {},
+    events: store.events || {},
+    daySupports: store.daySupports || {},
+    stamps: store.stamps || [],
+    stampsUpdatedAt: store.stampsUpdatedAt || '',
+    categories: store.categories || [],
+    categoriesUpdatedAt: store.categoriesUpdatedAt || '',
+    metadata: {
+      ...(store.metadata || {}),
+      welcomeImageConfig: undefined,
+    },
+  };
+  const sortKeys = (val: unknown): unknown => {
+    if (Array.isArray(val)) return val.map(sortKeys);
+    if (val && typeof val === 'object') {
+      const out: Record<string, unknown> = {};
+      for (const k of Object.keys(val as Record<string, unknown>).sort()) {
+        const v = (val as Record<string, unknown>)[k];
+        if (v !== undefined) out[k] = sortKeys(v);
+      }
+      return out;
+    }
+    return val;
+  };
+  return JSON.stringify(sortKeys(normalized));
+}
+
 // GitHub (Secret Gist または リポジトリ内専用データファイル) と双方向マージ同期を実行
 async function decryptStoreWithFallbackKeys(
   parsed: EncryptedPayload,
@@ -795,6 +903,8 @@ async function decryptStoreWithFallbackKeys(
         effectivePass,
         defaultPass,
         savedKw,
+        'futarical-shared-couple-key-2026',
+        'debacal-shared-couple-key-2026',
         ...DEFAULT_SHARED_KEYWORDS,
       ]
         .map((v) => (v || '').trim())
@@ -883,7 +993,9 @@ export async function syncWithGitHub(
         remoteStore = decRes.store;
         decryptedWithPass = decRes.usedPass;
       } catch {
-        throw new Error('クラウドデータの復号に失敗しました（合言葉/パスワードが違う可能性があります）。データ保護のため上書きを中止しました。');
+        throw new Error(
+          `クラウドデータの復号に失敗しました（Gist:${effectiveGistId.slice(0, 6)}… / 合言葉またはGist ID設定をご確認ください）。データ保護のため上書きを中止しました。`
+        );
       }
       mergedStore = mergeCalendarStores(localStore, remoteStore);
 
@@ -901,6 +1013,18 @@ export async function syncWithGitHub(
           welcomeImageConfig: undefined,
         },
       };
+
+      // リモートと実質的な差分がなく、かつ暗号鍵も既に統一済みならGistへの無駄なPATCHをスキップ（クラウド・タイムマシン履歴の保護＆通信節約）
+      const needsKeyMigration = decryptedWithPass !== writePass;
+      const hasDiffFromRemote = stableCloudDigest(remoteStore) !== stableCloudDigest(storeForCloud);
+      if (!hasDiffFromRemote && !needsKeyMigration) {
+        await saveLocalStore(mergedStore, writePass);
+        return {
+          mergedStore,
+          statusMessage: '✨ 夫婦クラウドと同期済（最新）',
+        };
+      }
+
       const encrypted = await encryptCalendarStore(storeForCloud, writePass);
       const patchRes = await fetch(gistUrl, {
         method: 'PATCH',
@@ -975,6 +1099,7 @@ export async function syncWithGitHub(
     });
 
     let repoDecryptedPass = defaults.defaultPass;
+    let repoRemoteStore: CalendarDataStore | null = null;
     if (getRes.ok) {
       const fileData = await getRes.json();
       existingSha = fileData.sha;
@@ -996,15 +1121,14 @@ export async function syncWithGitHub(
         if (!parsed || parsed.app !== 'FutariCal' || !parsed.ciphertext) {
           throw new Error('リポジトリデータの形式が不正なため上書きを中止しました');
         }
-        let remoteStore: CalendarDataStore;
         try {
           const decRes = await decryptStoreWithFallbackKeys(parsed, effectivePass, defaults.defaultPass);
-          remoteStore = decRes.store;
+          repoRemoteStore = decRes.store;
           repoDecryptedPass = decRes.usedPass;
         } catch {
           throw new Error('クラウドデータの復号に失敗しました（合言葉/パスワードが違う可能性があります）。データ保護のため上書きを中止しました。');
         }
-        mergedStore = mergeCalendarStores(localStore, remoteStore);
+        mergedStore = mergeCalendarStores(localStore, repoRemoteStore);
       }
     } else if (getRes.status !== 404) {
       throw new Error(`リポジトリデータ取得エラー (${getRes.status})`);
@@ -1023,25 +1147,67 @@ export async function syncWithGitHub(
         welcomeImageConfig: undefined,
       },
     };
-    const encrypted = await encryptCalendarStore(storeForRepo, repoWritePass);
-    const contentB64 = utf8ToBase64(JSON.stringify(encrypted, null, 2));
 
-    const putRes = await fetch(apiUrl, {
-      method: 'PUT',
-      headers,
-      body: JSON.stringify({
-        message: `Sync encrypted calendar data (${new Date().toLocaleString('ja-JP')})`,
-        content: contentB64,
-        branch,
-        ...(existingSha ? { sha: existingSha } : {}),
-      }),
-    });
+    if (
+      repoRemoteStore &&
+      repoDecryptedPass === repoWritePass &&
+      stableCloudDigest(repoRemoteStore) === stableCloudDigest(storeForRepo)
+    ) {
+      await saveLocalStore(mergedStore, repoWritePass);
+      return {
+        mergedStore,
+        statusMessage: `✨ 夫婦クラウド (${owner}/${repo}) は最新です`,
+      };
+    }
+
+    const doRepoPut = async (storePayload: CalendarDataStore, sha?: string) => {
+      const encrypted = await encryptCalendarStore(storePayload, repoWritePass);
+      const contentB64 = utf8ToBase64(JSON.stringify(encrypted, null, 2));
+      return fetch(apiUrl, {
+        method: 'PUT',
+        headers,
+        body: JSON.stringify({
+          message: `Sync encrypted calendar data (${new Date().toLocaleString('ja-JP')})`,
+          content: contentB64,
+          branch,
+          ...(sha ? { sha } : {}),
+        }),
+      });
+    };
+
+    let putRes = await doRepoPut(storeForRepo, existingSha);
+    // 2端末の同時更新による 409 Conflict 時は最新SHAを取り直して1回自動再マージ＆リトライ
+    if (putRes.status === 409) {
+      const retryGet = await fetch(`${apiUrl}?ref=${encodeURIComponent(branch)}`, {
+        headers,
+        cache: 'no-store',
+      });
+      if (retryGet.ok) {
+        const retryData = await retryGet.json();
+        const retrySha = retryData.sha;
+        let retryMerged = mergedStore;
+        if (retryData.content?.trim()) {
+          try {
+            const parsedRetry = JSON.parse(base64ToUtf8(retryData.content)) as EncryptedPayload;
+            const decRetry = await decryptStoreWithFallbackKeys(parsedRetry, effectivePass, defaults.defaultPass);
+            retryMerged = mergeCalendarStores(mergedStore, decRetry.store);
+          } catch {
+            // keep mergedStore
+          }
+        }
+        mergedStore = retryMerged;
+        putRes = await doRepoPut(
+          { ...retryMerged, metadata: { ...retryMerged.metadata, welcomeImageConfig: undefined } },
+          retrySha
+        );
+      }
+    }
 
     if (!putRes.ok) {
       throw new Error(`リポジトリへの暗号化データ保存に失敗しました (${putRes.status})`);
     }
 
-    await saveLocalStore(mergedStore, effectivePass);
+    await saveLocalStore(mergedStore, repoWritePass);
     return {
       mergedStore,
       statusMessage: `✨ 夫婦クラウド (${owner}/${repo}) と自動同期しました！`,

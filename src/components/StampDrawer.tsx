@@ -445,6 +445,8 @@ export const StampDrawer: React.FC<StampDrawerProps> = ({
                             onUpdateShiftDetailsOnSelectedDate(currentShiftPartner, {
                               overtimeMinutes: nextMin,
                               overtimeHours: Math.round((nextMin / 60) * 10) / 10,
+                              overtimeStartTime: undefined,
+                              overtimeEndTime: undefined,
                               isHolidayWork: false,
                               holidayWorkMinutes: 0,
                               holidayWorkHours: 0,
@@ -597,6 +599,8 @@ export const StampDrawer: React.FC<StampDrawerProps> = ({
                     onUpdateShiftDetailsOnSelectedDate(currentShiftPartner, {
                       overtimeMinutes: val,
                       overtimeHours: Math.round((val / 60) * 10) / 10,
+                      overtimeStartTime: undefined,
+                      overtimeEndTime: undefined,
                       isHolidayWork: false,
                       holidayWorkMinutes: 0,
                       holidayWorkHours: 0,

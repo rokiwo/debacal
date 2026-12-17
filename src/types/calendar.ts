@@ -138,6 +138,7 @@ export interface ScheduleEvent {
   privateFor?: PartnerId;
 
   createdBy: PartnerId;   // 誰が入れたか
+  updatedBy?: PartnerId;  // 誰が最後に更新したか
   createdAt: string;      // いつ予定を入れたか
   updatedAt: string;      // いつ更新したか
   deletedAt?: string | null;
@@ -160,6 +161,7 @@ export interface PartnerProfile {
   themeColor: string;
   bgColor: string;
   lastSeenAt: string;     // ISO 8601
+  profileUpdatedAt?: string; // プロフィール名・アイコンの更新日時（Google同期や既読時刻と分離）
 }
 
 // 起動時お気に入り画像・ウェルカム画面設定

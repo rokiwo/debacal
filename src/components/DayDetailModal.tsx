@@ -568,6 +568,7 @@ export const DayDetailModal: React.FC<DayDetailModalProps> = ({
       ...(isTask ? { googleTaskSynced: false } : {}),
       privateFor: effectivePrivateFor,
       createdBy: existing ? existing.createdBy : activePartner,
+      updatedBy: activePartner,
       createdAt: existing ? existing.createdAt : nowIso,
       updatedAt: nowIso,
     };
@@ -1022,7 +1023,7 @@ export const DayDetailModal: React.FC<DayDetailModalProps> = ({
                             Googleカレンダー自動双方向同期がONのため、保存するとバックグラウンドで自動的にGoogleカレンダーへ登録・更新されます✨
                           </span>
                         </div>
-                      ) : notifyTarget === 'both' || notifyTarget === activePartner ? (
+                      ) : isTask || notifyTarget === 'both' || notifyTarget === activePartner ? (
                         <label className="flex items-center gap-1.5 pt-1 text-[11px] font-extrabold text-sky-900 cursor-pointer">
                           <input
                             type="checkbox"
@@ -1046,7 +1047,8 @@ export const DayDetailModal: React.FC<DayDetailModalProps> = ({
                       )}
                     </div>
 
-                    {/* 🔒 操作者限定プライベートカレンダー設定（相手の画面・端末には一切表示しない特別な予定） */}
+                    {/* 🔒 操作者限定プライベートカレンダー設定（タスクモード時は自動的に自分専用のため非表示） */}
+                    {!isTask && (
                     <div className={`p-3 rounded-2xl border-2 transition-all ${
                       isPrivate
                         ? 'bg-gradient-to-r from-purple-100/90 to-indigo-100/90 border-purple-400 shadow-xs'
@@ -1089,6 +1091,7 @@ export const DayDetailModal: React.FC<DayDetailModalProps> = ({
                         />
                       </label>
                     </div>
+                    )}
 
                     <div>
                       <input
@@ -1269,7 +1272,7 @@ export const DayDetailModal: React.FC<DayDetailModalProps> = ({
                         </div>
                       </div>
 
-                      {renderAuditAndReadStatus(ev.createdBy, ev.createdAt, ev.updatedAt)}
+                      {renderAuditAndReadStatus(ev.updatedBy || ev.createdBy, ev.createdAt, ev.updatedAt)}
                     </div>
                   );
                 })}
