@@ -1153,6 +1153,7 @@ export const App: React.FC = () => {
       // Googleカレンダー・Googleタスク通信失敗時もローカル・GitHub同期は継続
     } finally {
       gcalSyncInFlightRef.current = false;
+      lastFocusGoogleSyncAtRef.current = Date.now();
       endSync();
       if (gcalSyncPendingRef.current) {
         gcalSyncPendingRef.current = false;
@@ -2595,8 +2596,13 @@ export const App: React.FC = () => {
 
     const runBackgroundSync = () => {
       if (typeof document !== 'undefined' && document.visibilityState !== 'visible') return;
-      void runSerializedGoogleSync();
-      void runSerializedCloudSync();
+      // 既に通信中なら60秒定期ポーリングを積み増ししない（くるくる無限継続を完全防止）
+      if (!gcalSyncInFlightRef.current) {
+        void runSerializedGoogleSync();
+      }
+      if (!cloudSyncInFlightRef.current) {
+        void runSerializedCloudSync();
+      }
     };
 
     const intervalId = window.setInterval(runBackgroundSync, 60_000);

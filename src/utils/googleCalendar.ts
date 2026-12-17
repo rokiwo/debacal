@@ -2384,7 +2384,7 @@ export async function syncWithGoogleCalendar(
   const fetchedResults = await Promise.all(
     preparedTargets.map(async (item) => {
       try {
-        const postToGas = async (payloadObj: Record<string, unknown>, timeoutMs = 25_000) => {
+        const postToGas = async (payloadObj: Record<string, unknown>, timeoutMs = 15_000) => {
           const reqController = typeof AbortController !== 'undefined' ? new AbortController() : null;
           const reqTimeoutId = reqController
             ? globalThis.setTimeout(() => reqController.abort(), timeoutMs)
@@ -2411,50 +2411,24 @@ export async function syncWithGoogleCalendar(
           }
         };
 
-        // 大量シフト・予定（25件超）の初回送信時は25件ずつ分割してタイムアウトを回避
-        const CHUNK_SIZE = 25;
-        let preMergedMapping: Record<string, string> = {};
-        let remainingUpserts = item.upserts;
-        let preChunkError: Error | null = null;
-        if (item.upserts.length > CHUNK_SIZE) {
-          for (let offset = 0; offset < item.upserts.length - CHUNK_SIZE; offset += CHUNK_SIZE) {
-            const chunk = item.upserts.slice(offset, offset + CHUNK_SIZE);
-            const chunkRes = await postToGas({
-              action: 'sync',
-              calendarId: item.target.calendarId,
-              pastDays,
-              futureDays,
-              syncTasks: false,
-              upserts: chunk,
-              deletions: offset === 0 ? item.deletions : [],
-              taskUpserts: [],
-              taskDeletions: [],
-            });
-            if (chunkRes.error || !chunkRes.data) {
-              preChunkError = chunkRes.error || new Error('Googleカレンダー分割同期エラー');
-              break;
-            }
-            Object.assign(preMergedMapping, chunkRes.data.pushedMapping || chunkRes.data.idMap || {});
-          }
-          if (!preChunkError) {
-            const lastOffset = Math.floor((item.upserts.length - 1) / CHUNK_SIZE) * CHUNK_SIZE;
-            remainingUpserts = item.upserts.slice(lastOffset);
-          }
-        }
+        // 1回の同期で送るカレンダー予定・シフトは最大15件に制限（49件等を一度に送ってGASがタイムアウト＆くるくる止まらない現象を完全防止）
+        const MAX_CAL_UPSERTS_PER_SYNC = 15;
+        const batchUpserts =
+          item.upserts.length > MAX_CAL_UPSERTS_PER_SYNC
+            ? item.upserts.slice(0, MAX_CAL_UPSERTS_PER_SYNC)
+            : item.upserts;
 
-        let attempt = preChunkError
-          ? { data: null as GasSyncResponse | null, error: preChunkError }
-          : await postToGas({
-              action: 'sync',
-              calendarId: item.target.calendarId,
-              pastDays,
-              futureDays,
-              syncTasks: item.target.syncTasks,
-              upserts: remainingUpserts,
-              deletions: item.upserts.length > CHUNK_SIZE ? [] : item.deletions,
-              taskUpserts: item.taskUpserts,
-              taskDeletions: item.taskDeletions,
-            });
+        let attempt = await postToGas({
+          action: 'sync',
+          calendarId: item.target.calendarId,
+          pastDays,
+          futureDays,
+          syncTasks: item.target.syncTasks,
+          upserts: batchUpserts,
+          deletions: item.deletions,
+          taskUpserts: item.taskUpserts,
+          taskDeletions: item.taskDeletions,
+        });
 
         // 旧GASで「終日 ⇔ 時間指定」更新時に「終日の予定ではありません。」で落ちた場合、
         // googleEventId付きの既存upsertを両方向とも「削除＋新規作成」に切り替えて自動リトライ（カレンダー＆ToDo両方復旧！）
@@ -2463,7 +2437,7 @@ export async function syncWithGoogleCalendar(
           /終日の予定ではありません|all-day/i.test(attempt.error.message || '')
         ) {
           const extraDels = [...item.deletions];
-          const safeUpserts = remainingUpserts.map((u) => {
+          const safeUpserts = batchUpserts.map((u) => {
             if (u.googleEventId) {
               extraDels.push({
                 id: u.id,
@@ -2489,7 +2463,7 @@ export async function syncWithGoogleCalendar(
           });
         }
 
-        // それでもカレンダー側がエラーになる場合でも、Google ToDo同期だけは絶対に止めないフォールバック
+        // それでもカレンダー側がエラーになる場合でも、Google ToDo同期だけは絶対に止めないフォールバック（10秒上限）
         if (attempt.error && item.target.syncTasks) {
           const tasksOnly = await postToGas(
             {
@@ -2503,12 +2477,9 @@ export async function syncWithGoogleCalendar(
               taskUpserts: item.taskUpserts,
               taskDeletions: item.taskDeletions,
             },
-            15_000
+            10_000
           );
           if (!tasksOnly.error && tasksOnly.data) {
-            if (Object.keys(preMergedMapping).length > 0) {
-              tasksOnly.data.pushedMapping = { ...preMergedMapping, ...(tasksOnly.data.pushedMapping || {}) };
-            }
             return {
               ...item,
               upserts: [],
@@ -2528,17 +2499,20 @@ export async function syncWithGoogleCalendar(
             calendarFallback: false,
           };
         }
-        if (Object.keys(preMergedMapping).length > 0) {
-          attempt.data.pushedMapping = { ...preMergedMapping, ...(attempt.data.pushedMapping || {}) };
-        }
-        return { ...item, data: attempt.data, error: null as Error | null, calendarFallback: false };
+        return {
+          ...item,
+          upserts: batchUpserts,
+          data: attempt.data,
+          error: null as Error | null,
+          calendarFallback: false,
+        };
       } catch (err) {
         const isAbort = err instanceof Error && err.name === 'AbortError';
         return {
           ...item,
           data: null as GasSyncResponse | null,
           error: isAbort
-            ? new Error('Googleカレンダー同期がタイムアウトしました（25秒）')
+            ? new Error('Googleカレンダー同期がタイムアウトしました（15秒）')
             : err instanceof Error
             ? err
             : new Error(String(err)),
