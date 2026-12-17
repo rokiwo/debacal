@@ -848,6 +848,9 @@ export const App: React.FC = () => {
             }
             await saveLocalStore(safeAfterGcal, activeSessionPass || undefined);
             lastFocusGoogleSyncAtRef.current = Date.now();
+            if (gcalRes.needsMirrorFollowUp) {
+              gcalSyncPendingRef.current = true;
+            }
             if (
               (gcalRes.importedCount > 0 || gcalRes.updatedCount > 0 || gcalRes.pushedCount > 0) &&
               initialCfg.enabled &&
@@ -885,6 +888,12 @@ export const App: React.FC = () => {
         } finally {
           gcalSyncInFlightRef.current = false;
           endSync();
+          if (mounted && gcalSyncPendingRef.current) {
+            gcalSyncPendingRef.current = false;
+            setTimeout(() => {
+              void runSerializedGoogleSyncRef.current();
+            }, 300);
+          }
         }
       }
     }).catch((err) => {
@@ -961,9 +970,9 @@ export const App: React.FC = () => {
         setGcalSyncConfig(mergedGcalCfg);
         saveGoogleCalendarSyncConfig(mergedGcalCfg);
       }
-      // 相手端末で完了・編集された未同期の買い物／タスクがクラウドから届いた場合、Google ToDo側にも追従反映する
+      // 相手端末で完了・編集・削除された未同期の買い物／タスクがクラウドから届いた場合、Google ToDo側にも追従反映する
       const hasUnpushedTaskFromPartner = Object.values(finalMerged.events || {}).some(
-        (ev) => ev && !ev.deletedAt && ev.isTask && ev.googleTaskSynced === false
+        (ev) => ev && ev.isTask && ev.googleTaskSynced === false
       );
       if (hasUnpushedTaskFromPartner && !gcalSyncInFlightRef.current) {
         if (gcalSyncTimerRef.current) clearTimeout(gcalSyncTimerRef.current);
@@ -1872,6 +1881,9 @@ export const App: React.FC = () => {
           ...curStore.events,
           [eventId]: {
             ...existing,
+            ...(existing.isTask
+              ? { googleTaskSynced: false, googleTaskSyncedBy: undefined }
+              : { googleCalSynced: false }),
             updatedAt: nowIso,
             deletedAt: nowIso,
           },
@@ -1892,6 +1904,9 @@ export const App: React.FC = () => {
     for (const [id, ev] of Object.entries(curStore.events)) {
       deletedEvents[id] = {
         ...ev,
+        ...(ev.isTask
+          ? { googleTaskSynced: false, googleTaskSyncedBy: undefined }
+          : { googleCalSynced: false }),
         updatedAt: nowIso,
         deletedAt: nowIso,
       };
@@ -1966,6 +1981,9 @@ export const App: React.FC = () => {
     for (const [id, ev] of Object.entries(curStore.events)) {
       deletedEvents[id] = {
         ...ev,
+        ...(ev.isTask
+          ? { googleTaskSynced: false, googleTaskSyncedBy: undefined }
+          : { googleCalSynced: false }),
         updatedAt: nowIso,
         deletedAt: nowIso,
       };
@@ -3060,6 +3078,8 @@ export const App: React.FC = () => {
               if (nextEvents[id]) {
                 nextEvents[id] = {
                   ...nextEvents[id],
+                  googleTaskSynced: false,
+                  googleTaskSyncedBy: undefined,
                   deletedAt: nowIso,
                   updatedAt: nowIso,
                 };

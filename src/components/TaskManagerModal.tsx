@@ -27,7 +27,10 @@ import {
   StampPreset,
 } from '../types/calendar';
 import { getJapaneseHoliday, isEventVisibleToPartner } from '../utils/presets';
-import { splitShoppingTitleAndQuantity } from '../utils/googleCalendar';
+import {
+  resolveShoppingDisplayMemoAndPlace,
+  splitShoppingTitleAndQuantity,
+} from '../utils/googleCalendar';
 
 interface TaskManagerModalProps {
   events: Record<string, ScheduleEvent>;
@@ -114,6 +117,7 @@ export const TaskManagerModal: React.FC<TaskManagerModalProps> = ({
   const [editDate, setEditDate] = useState('');
   const [editTime, setEditTime] = useState('');
   const [editMemo, setEditMemo] = useState('');
+  const [editPlace, setEditPlace] = useState('');
 
   const partnerA = metadata.partners.partnerA;
   const partnerB = metadata.partners.partnerB;
@@ -320,9 +324,16 @@ export const TaskManagerModal: React.FC<TaskManagerModalProps> = ({
   const startEditTask = (t: ScheduleEvent) => {
     setEditingTaskId(t.id);
     setEditTitle(t.title);
-    setEditDate(t.date);
+    setEditDate(t.isShoppingItem && !t.shoppingHasDate ? '' : t.date);
     setEditTime(t.startTime || '');
-    setEditMemo(t.memo || '');
+    if (t.isShoppingItem) {
+      const { displayMemo, displayPlace } = resolveShoppingDisplayMemoAndPlace(t);
+      setEditMemo(displayMemo || '');
+      setEditPlace(displayPlace || '');
+    } else {
+      setEditMemo(t.memo || '');
+      setEditPlace('');
+    }
   };
 
   // タスク編集の保存
@@ -330,11 +341,12 @@ export const TaskManagerModal: React.FC<TaskManagerModalProps> = ({
     if (!editTitle.trim()) return;
     const nowIso = new Date().toISOString();
     const isShop = Boolean(t.isShoppingItem);
+    const hasShopDate = Boolean(editDate.trim());
     onSaveEvent({
       ...t,
       title: editTitle.trim(),
-      date: editDate || t.date,
-      ...(isShop && editDate && editDate !== t.date ? { shoppingHasDate: true } : {}),
+      date: hasShopDate ? editDate.trim() : t.date,
+      ...(isShop ? { shoppingHasDate: hasShopDate, shoppingPlace: editPlace.trim() || undefined } : {}),
       endDate: undefined,
       isAllDay: isShop ? true : !editTime,
       startTime: isShop ? undefined : editTime || undefined,
@@ -448,6 +460,15 @@ export const TaskManagerModal: React.FC<TaskManagerModalProps> = ({
               onChange={(e) => setEditDate(e.target.value)}
               className="px-2 py-1 rounded-lg border border-stone-200 bg-white font-bold text-[11px]"
             />
+            {t.isShoppingItem && editDate && (
+              <button
+                type="button"
+                onClick={() => setEditDate('')}
+                className="px-2 py-1 rounded-lg bg-stone-100 text-stone-600 text-[10px] font-bold"
+              >
+                日付なし
+              </button>
+            )}
             {!t.isShoppingItem && (
               <input
                 type="time"
@@ -460,9 +481,18 @@ export const TaskManagerModal: React.FC<TaskManagerModalProps> = ({
               type="text"
               value={editMemo}
               onChange={(e) => setEditMemo(e.target.value)}
-              placeholder="メモ（任意）"
-              className="flex-1 min-w-[120px] px-2 py-1 rounded-lg border border-stone-200 bg-white font-bold text-[11px]"
+              placeholder={t.isShoppingItem ? '個数・メモ（空欄OK）' : 'メモ（任意）'}
+              className="flex-1 min-w-[110px] px-2 py-1 rounded-lg border border-stone-200 bg-white font-bold text-[11px]"
             />
+            {t.isShoppingItem && (
+              <input
+                type="text"
+                value={editPlace}
+                onChange={(e) => setEditPlace(e.target.value)}
+                placeholder="📍 場所（空欄OK）"
+                className="flex-1 min-w-[110px] px-2 py-1 rounded-lg border border-stone-200 bg-white font-bold text-[11px]"
+              />
+            )}
             <div className="flex items-center gap-1 ml-auto">
               <button
                 type="button"
@@ -529,20 +559,24 @@ export const TaskManagerModal: React.FC<TaskManagerModalProps> = ({
                     </span>
                   </div>
                   {/* 2行目：個数 ＆ 場所（記載がある場合のみ表示・未記載なら空欄） */}
-                  {(t.memo?.trim() || t.shoppingPlace?.trim()) && (
-                    <div className="w-full flex items-center gap-1 flex-wrap">
-                      {t.memo?.trim() && (
-                        <span className="text-[10px] px-1.5 py-0.2 rounded-md bg-emerald-100/80 text-emerald-900 font-extrabold">
-                          🔢 {t.memo.trim()}
-                        </span>
-                      )}
-                      {t.shoppingPlace?.trim() && (
-                        <span className="text-[10px] px-1.5 py-0.2 rounded-md bg-sky-100/80 text-sky-900 font-extrabold">
-                          📍 {t.shoppingPlace.trim()}
-                        </span>
-                      )}
-                    </div>
-                  )}
+                  {(() => {
+                    const { displayMemo, displayPlace } = resolveShoppingDisplayMemoAndPlace(t);
+                    if (!displayMemo && !displayPlace) return null;
+                    return (
+                      <div className="w-full flex items-center gap-1 flex-wrap">
+                        {displayMemo && (
+                          <span className="text-[10px] px-1.5 py-0.2 rounded-md bg-emerald-100/80 text-emerald-900 font-extrabold">
+                            🔢 {displayMemo}
+                          </span>
+                        )}
+                        {displayPlace && (
+                          <span className="text-[10px] px-1.5 py-0.2 rounded-md bg-sky-100/80 text-sky-900 font-extrabold">
+                            📍 {displayPlace}
+                          </span>
+                        )}
+                      </div>
+                    );
+                  })()}
                   {/* 3行目：買う日 */}
                   <div className="w-full text-[10px] font-bold text-stone-600 flex items-center gap-1.5">
                     {t.shoppingHasDate && t.date ? (

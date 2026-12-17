@@ -2,6 +2,7 @@ import React, { useMemo, useState } from 'react';
 import { Calendar, CheckSquare, Search, ShoppingCart, X } from 'lucide-react';
 import { CalendarDataStore, PartnerId, ScheduleEvent } from '../types/calendar';
 import { getLocalTodayStr, isEventVisibleToPartner } from '../utils/presets';
+import { resolveShoppingDisplayMemoAndPlace } from '../utils/googleCalendar';
 import { useSheetSwipeDismiss } from '../utils/useSheetSwipeDismiss';
 
 interface SearchModalProps {
@@ -48,10 +49,14 @@ export const SearchModal: React.FC<SearchModalProps> = ({
   const matchedAll = useMemo(() => {
     const list = normalizedQuery
       ? visibleItems.filter((ev) => {
+          const shopResolved = ev.isShoppingItem
+            ? resolveShoppingDisplayMemoAndPlace(ev)
+            : { displayMemo: ev.memo, displayPlace: undefined };
           const haystack = [
             ev.title || '',
             ev.memo || '',
-            ev.shoppingPlace || '',
+            shopResolved.displayMemo || '',
+            shopResolved.displayPlace || '',
             ev.date || '',
             ev.isShoppingItem ? '買い物 買う' : ev.isTask ? 'タスク' : '予定',
           ]
@@ -296,16 +301,24 @@ export const SearchModal: React.FC<SearchModalProps> = ({
                       )}
                     </div>
 
-                    {(ev.memo || ev.shoppingPlace) && (
-                      <div className="text-[10px] font-bold text-stone-400 truncate flex items-center gap-2">
-                        {ev.memo && (
-                          <span>{isShop ? `🔢 ${ev.memo}` : `📝 ${ev.memo}`}</span>
-                        )}
-                        {isShop && ev.shoppingPlace && (
-                          <span className="text-sky-600">📍 {ev.shoppingPlace}</span>
-                        )}
-                      </div>
-                    )}
+                    {(() => {
+                      const shopResolved = isShop
+                        ? resolveShoppingDisplayMemoAndPlace(ev)
+                        : { displayMemo: ev.memo?.trim() || undefined, displayPlace: undefined };
+                      if (!shopResolved.displayMemo && !shopResolved.displayPlace) return null;
+                      return (
+                        <div className="text-[10px] font-bold text-stone-400 truncate flex items-center gap-2">
+                          {shopResolved.displayMemo && (
+                            <span>
+                              {isShop ? `🔢 ${shopResolved.displayMemo}` : `📝 ${shopResolved.displayMemo}`}
+                            </span>
+                          )}
+                          {isShop && shopResolved.displayPlace && (
+                            <span className="text-sky-600">📍 {shopResolved.displayPlace}</span>
+                          )}
+                        </div>
+                      );
+                    })()}
                   </div>
                 </button>
               );

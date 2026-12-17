@@ -1451,16 +1451,23 @@ export function splitShoppingTitleAndQuantity(rawTitle: string): {
     }
   }
 
+const PLACE_SUFFIX_REGEX =
+  /(?:ストア|スーパー|薬局|ドラッグ|マート|ショップ|モール|百貨店|デパート|市場|商店|書店|本屋|花屋|パン屋|八百屋|魚屋|肉屋|駅|駅前|コンビニ|ホームセンター|100均|百均|堂|屋)$/;
+
   // 0c. 先頭の「〇〇で△△」（例: "イオンで牛乳2本", "業務スーパーで鶏むね肉 2kg", "駅前の薬局でマスク"）
+  // ※「半熟ゆで卵」「塩ゆで枝豆」「レンジでパスタ」「2個で300円のパン」等の誤分割を防ぐため、
+  //   既知の店舗名または店舗・場所系接尾辞（「〜スーパー」「〜薬局」「〜店」等）のみ場所と認定する
   if (!place) {
     const dePrefixMatch = working.match(/^([^\s、,，]{2,16}?)で\s*(.+)$/);
+    const candPlace = dePrefixMatch?.[1]?.trim() || '';
     if (
       dePrefixMatch &&
-      dePrefixMatch[1].trim() &&
+      candPlace &&
       dePrefixMatch[2].trim().length >= 1 &&
-      !NON_PLACE_DE_PREFIX.test(dePrefixMatch[1].trim())
+      !NON_PLACE_DE_PREFIX.test(candPlace) &&
+      (KNOWN_SHOPPING_PLACE_EXACT.test(candPlace) || PLACE_SUFFIX_REGEX.test(candPlace))
     ) {
-      place = dePrefixMatch[1].trim();
+      place = candPlace;
       working = dePrefixMatch[2].trim();
     }
   }
@@ -1468,12 +1475,15 @@ export function splitShoppingTitleAndQuantity(rawTitle: string): {
   // 0d. 末尾の「〇〇で」（例: "牛乳 2本 イオンで"）
   if (!place) {
     const deSuffixMatch = working.match(/^(.+?)\s+([^\s、,，]{2,16}?)で$/);
+    const candPlace = deSuffixMatch?.[2]?.trim() || '';
     if (
       deSuffixMatch &&
       deSuffixMatch[1].trim() &&
-      !NON_PLACE_DE_PREFIX.test(deSuffixMatch[2].trim())
+      candPlace &&
+      !NON_PLACE_DE_PREFIX.test(candPlace) &&
+      (KNOWN_SHOPPING_PLACE_EXACT.test(candPlace) || PLACE_SUFFIX_REGEX.test(candPlace))
     ) {
-      place = deSuffixMatch[2].trim();
+      place = candPlace;
       working = deSuffixMatch[1].trim();
     }
   }
@@ -1591,6 +1601,37 @@ export function extractPlaceFromShoppingMemo(rawMemo?: string): {
   return {
     memo: keptLines.join('\n').trim() || undefined,
     place: foundPlace,
+  };
+}
+
+/**
+ * 買い物アイテムの表示・編集・検索用に「個数メモ」と「買う場所」を安全に解決する。
+ * ・明示的に shoppingPlace が設定済みの場合は、memo 内の店舗名言及（比較メモ等）を勝手に削らない。
+ * ・shoppingPlace が未設定の旧データのみ、memo 内のインライン場所（例: "1個 📍 ダイソー"）を分離する。
+ */
+export function resolveShoppingDisplayMemoAndPlace(item: {
+  memo?: string;
+  shoppingPlace?: string;
+}): { displayMemo?: string; displayPlace?: string } {
+  const directPlace = item.shoppingPlace?.trim() || undefined;
+  const rawMemo = item.memo?.trim() || undefined;
+  if (directPlace) {
+    // すでに場所が明示設定されている場合でも、旧データ由来の重複「📍 同じ場所」タグだけ静かに除去
+    const cleanedMemo = rawMemo
+      ? rawMemo
+          .replace(
+            new RegExp(`(?:^|\\s)📍\\s*${directPlace.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')}(?=\\s|$)`, 'g'),
+            ' '
+          )
+          .replace(/\s+/g, ' ')
+          .trim() || undefined
+      : undefined;
+    return { displayMemo: cleanedMemo, displayPlace: directPlace };
+  }
+  const extracted = extractPlaceFromShoppingMemo(rawMemo);
+  return {
+    displayMemo: extracted.memo,
+    displayPlace: extracted.place,
   };
 }
 
@@ -1844,11 +1885,17 @@ export function matchGenericShiftLabel(
   if (!token) return undefined;
 
   if (GENERIC_SHIFT_TOKENS.has(token)) {
-    const displayLabel = (rawTitle || '')
+    const escP = partnerName ? partnerName.replace(/[.*+?^${}()|[\]\\]/g, '\\$&') : '';
+    let displayLabel = (rawTitle || '')
       .trim()
       .replace(/^[\p{Extended_Pictographic}\uFE0F\u200D\s]+/gu, '')
       .replace(/\s*[\(（][^)）]*[\)）]\s*$/g, '')
-      .trim() || token;
+      .replace(/\s+\d{1,2}:\d{2}\s*[-〜~～]\s*\d{1,2}:\d{2}\s*$/g, '')
+      .trim();
+    if (escP) {
+      displayLabel = displayLabel.replace(new RegExp(`^${escP}\\s*(?:[:：・]|\\s+)\\s*`), '').trim();
+    }
+    displayLabel = displayLabel.replace(/^(?:夫|妻)\s*(?:[:：・]|\s+)\s*/, '').trim() || token;
     return {
       label: displayLabel,
       isHolidayWork: token === '休出' || token === '休日出勤',
@@ -2189,13 +2236,15 @@ export async function syncWithGoogleCalendar(
         deletedAt: ev.deletedAt || null,
       }));
 
-    // 1a-shift. Googleカレンダーから削除すべきシフト（削除済み または 設定OFF等で対象外になった既同期シフト）
+    // 1a-shift. Googleカレンダーから削除すべきシフト（削除済み または シフト同期ON時に別設定で対象外になった既同期シフト）
+    // ※syncShifts: false のときはユーザーのGoogleカレンダー予定を絶対に誤削除しない
     const shiftDeletions = Object.values(nextShifts)
       .filter((s) => {
         if (!s || !s.date) return false;
         const existingGId = s.googleEventIds?.[target.key];
         if (!existingGId) return false;
         if (s.deletedAt) return true;
+        if (!shouldSyncShifts) return false;
         return !shouldSyncShiftToTarget(s, target.key);
       })
       .map((s) => ({
@@ -2316,31 +2365,35 @@ export async function syncWithGoogleCalendar(
     return { target, deletions, upserts, taskDeletions, taskUpserts };
   });
 
-  // 全ターゲットへ並列POST（GAS側で byPairCalId ＆ updatedAt 競合保護があるため1往復で完結・20秒タイムアウト保護付き）
+  // 全ターゲットへ並列POST（GAS側で byPairCalId ＆ updatedAt 競合保護があるため1往復で完結・リクエスト毎に20秒タイムアウト保護）
   const fetchedResults = await Promise.all(
     preparedTargets.map(async (item) => {
-      const controller = typeof AbortController !== 'undefined' ? new AbortController() : null;
-      const timeoutId = controller
-        ? globalThis.setTimeout(() => controller.abort(), 20_000)
-        : null;
       try {
         const postToGas = async (payloadObj: Record<string, unknown>) => {
-          const r = await fetch(item.target.gasUrl, {
-            method: 'POST',
-            headers: {
-              'Content-Type': 'text/plain;charset=utf-8',
-            },
-            signal: controller?.signal,
-            body: JSON.stringify(payloadObj),
-          });
-          if (!r.ok) {
-            return { data: null as GasSyncResponse | null, error: new Error(`Googleカレンダー通信エラー (${r.status})`) };
+          const reqController = typeof AbortController !== 'undefined' ? new AbortController() : null;
+          const reqTimeoutId = reqController
+            ? globalThis.setTimeout(() => reqController.abort(), 20_000)
+            : null;
+          try {
+            const r = await fetch(item.target.gasUrl, {
+              method: 'POST',
+              headers: {
+                'Content-Type': 'text/plain;charset=utf-8',
+              },
+              signal: reqController?.signal,
+              body: JSON.stringify(payloadObj),
+            });
+            if (!r.ok) {
+              return { data: null as GasSyncResponse | null, error: new Error(`Googleカレンダー通信エラー (${r.status})`) };
+            }
+            const d = (await r.json()) as GasSyncResponse;
+            if (!d.ok) {
+              return { data: d, error: new Error(d.error || 'Googleカレンダー同期中にエラーが発生しました') };
+            }
+            return { data: d, error: null as Error | null };
+          } finally {
+            if (reqTimeoutId !== null) globalThis.clearTimeout(reqTimeoutId);
           }
-          const d = (await r.json()) as GasSyncResponse;
-          if (!d.ok) {
-            return { data: d, error: new Error(d.error || 'Googleカレンダー同期中にエラーが発生しました') };
-          }
-          return { data: d, error: null as Error | null };
         };
 
         let attempt = await postToGas({
@@ -2402,14 +2455,26 @@ export async function syncWithGoogleCalendar(
             taskDeletions: item.taskDeletions,
           });
           if (!tasksOnly.error && tasksOnly.data) {
-            return { ...item, upserts: [], deletions: [], data: tasksOnly.data, error: null as Error | null };
+            return {
+              ...item,
+              upserts: [],
+              deletions: [],
+              data: tasksOnly.data,
+              error: null as Error | null,
+              calendarFallback: true,
+            };
           }
         }
 
         if (attempt.error || !attempt.data) {
-          return { ...item, data: null as GasSyncResponse | null, error: attempt.error || new Error('Googleカレンダー同期中にエラーが発生しました') };
+          return {
+            ...item,
+            data: null as GasSyncResponse | null,
+            error: attempt.error || new Error('Googleカレンダー同期中にエラーが発生しました'),
+            calendarFallback: false,
+          };
         }
-        return { ...item, data: attempt.data, error: null as Error | null };
+        return { ...item, data: attempt.data, error: null as Error | null, calendarFallback: false };
       } catch (err) {
         const isAbort = err instanceof Error && err.name === 'AbortError';
         return {
@@ -2420,16 +2485,22 @@ export async function syncWithGoogleCalendar(
             : err instanceof Error
             ? err
             : new Error(String(err)),
+          calendarFallback: false,
         };
-      } finally {
-        if (timeoutId !== null) globalThis.clearTimeout(timeoutId);
       }
     })
   );
 
   const failedTargetLabels: string[] = [];
   for (const fetched of fetchedResults) {
-    const { target, deletions, upserts, taskDeletions, taskUpserts, data, error } = fetched;
+    const { target, deletions, upserts, taskDeletions, taskUpserts, data, error, calendarFallback } = fetched;
+    if (calendarFallback) {
+      // カレンダー同期をスキップしたため lastGoogleSyncedAt を進めない（未送信シフト・予定の永久欠落を防止）
+      allTargetsSucceeded = false;
+      failedTargetLabels.push(
+        `${target.key === 'partnerB' ? store.metadata?.partners?.partnerB?.name || 'partnerB' : 'ゆうと'}カレンダー(ToDoは同期済)`
+      );
+    }
     if (error || !data) {
       if (target.key !== 'partnerA') {
         allTargetsSucceeded = false;
@@ -2788,7 +2859,13 @@ export async function syncWithGoogleCalendar(
             startTime: rem.isAllDay ? undefined : rem.startTime || undefined,
             endTime: rem.isAllDay ? undefined : rem.endTime || undefined,
             memo: cleanCalMemo,
-            ...(isShoppingCalDetected ? { isTask: true, isShoppingItem: true } : {}),
+            ...(isShoppingCalDetected
+              ? {
+                  isTask: true,
+                  isShoppingItem: true,
+                  ...(shoppingCalDet.cleanPlace ? { shoppingPlace: shoppingCalDet.cleanPlace } : {}),
+                }
+              : {}),
             googleCalSynced: true,
             googleEventIds: {
               ...(matchedLocal.googleEventIds || {}),
@@ -2853,7 +2930,12 @@ export async function syncWithGoogleCalendar(
           endTime: rem.isAllDay ? undefined : rem.endTime || undefined,
           memo: cleanCalMemo,
           isTask: isTaskDetected,
-          ...(isShoppingCalDetected ? { isShoppingItem: true } : {}),
+          ...(isShoppingCalDetected
+            ? {
+                isShoppingItem: true,
+                ...(shoppingCalDet.cleanPlace ? { shoppingPlace: shoppingCalDet.cleanPlace } : {}),
+              }
+            : {}),
           isCompleted: false,
           notifyTarget,
           privateFor: isShoppingCalDetected ? undefined : isTaskDetected ? target.defaultCreator : undefined,
@@ -3117,9 +3199,12 @@ export async function syncWithGoogleCalendar(
             nextEvents[matchedLocal.id] = updatedEv;
             totalUpdated++;
           } else if (
-            taskIds[tKey] !== remTask.googleTaskId ||
-            !syncedBy[tKey]
+            !hasTaskDiff &&
+            (taskIds[tKey] !== remTask.googleTaskId || !syncedBy[tKey])
           ) {
+            // リモートとローカルの内容が一致している場合のみ同期済みとしてマークする
+            // （※同一ループの1周目で相手側の完了により syncedBy[tKey]=false になった直後に、
+            //   2周目の古いリモート応答で syncedBy[tKey]=true に戻してしまう巻き戻りバグを防止！）
             taskIds[tKey] = remTask.googleTaskId;
             if (remTask.googleTaskListId) taskListIds[tKey] = remTask.googleTaskListId;
             syncedBy[tKey] = true;
@@ -3137,6 +3222,16 @@ export async function syncWithGoogleCalendar(
             };
             linkedEv.googleTaskSynced = computeGlobalTaskSynced(linkedEv, syncedBy);
             nextEvents[matchedLocal.id] = linkedEv;
+          } else if (hasTaskDiff && !taskIds[tKey]) {
+            // 差分ありでローカル側が新しい場合、IDだけ紐付けて syncedBy[tKey]=false は維持（追従同期で上書きさせる）
+            taskIds[tKey] = remTask.googleTaskId;
+            if (remTask.googleTaskListId) taskListIds[tKey] = remTask.googleTaskListId;
+            nextEvents[matchedLocal.id] = {
+              ...matchedLocal,
+              googleTaskIds: taskIds,
+              googleTaskListIds: Object.keys(taskListIds).length > 0 ? taskListIds : undefined,
+              googleTaskId: taskIds.partnerA || taskIds.partnerB || remTask.googleTaskId,
+            };
           }
         } else {
           const safeHash = stableGoogleIdKey(remTask.googleTaskId);

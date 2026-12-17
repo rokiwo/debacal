@@ -787,7 +787,7 @@ async function decryptStoreWithFallbackKeys(
   parsed: EncryptedPayload,
   effectivePass: string,
   defaultPass: string
-): Promise<CalendarDataStore> {
+): Promise<{ store: CalendarDataStore; usedPass: string }> {
   const savedKw = getSavedSharedKeyword();
   const candidates = Array.from(
     new Set(
@@ -804,7 +804,8 @@ async function decryptStoreWithFallbackKeys(
   let lastErr: unknown = null;
   for (const cand of candidates) {
     try {
-      return await decryptCalendarStore(parsed, cand);
+      const store = await decryptCalendarStore(parsed, cand);
+      return { store, usedPass: cand };
     } catch (e) {
       lastErr = e;
     }
@@ -876,17 +877,56 @@ export async function syncWithGitHub(
         throw new Error('クラウドデータの形式が不正なため、データ保護のため上書きを中止しました。');
       }
       let remoteStore: CalendarDataStore;
+      let decryptedWithPass = defaults.defaultPass;
       try {
-        remoteStore = await decryptStoreWithFallbackKeys(parsed, effectivePass, defaults.defaultPass);
+        const decRes = await decryptStoreWithFallbackKeys(parsed, effectivePass, defaults.defaultPass);
+        remoteStore = decRes.store;
+        decryptedWithPass = decRes.usedPass;
       } catch {
         throw new Error('クラウドデータの復号に失敗しました（合言葉/パスワードが違う可能性があります）。データ保護のため上書きを中止しました。');
       }
       mergedStore = mergeCalendarStores(localStore, remoteStore);
+
+      // 復号に使えた鍵をベースにし、合言葉・デフォルト鍵であれば共通デフォルト鍵で統一保存（誤ったsessionPasswordによる鍵破壊を完全防止）
+      const writePass =
+        !decryptedWithPass ||
+        decryptedWithPass === defaults.defaultPass ||
+        isSharedKeywordValid(decryptedWithPass)
+          ? defaults.defaultPass
+          : decryptedWithPass;
+      const storeForCloud: CalendarDataStore = {
+        ...mergedStore,
+        metadata: {
+          ...mergedStore.metadata,
+          welcomeImageConfig: undefined,
+        },
+      };
+      const encrypted = await encryptCalendarStore(storeForCloud, writePass);
+      const patchRes = await fetch(gistUrl, {
+        method: 'PATCH',
+        headers,
+        body: JSON.stringify({
+          files: {
+            [GIST_FILENAME]: {
+              content: JSON.stringify(encrypted, null, 2),
+            },
+          },
+        }),
+      });
+
+      if (!patchRes.ok) {
+        throw new Error(`クラウドへの保存に失敗しました (${patchRes.status})。`);
+      }
+
+      await saveLocalStore(mergedStore, writePass);
+      return {
+        mergedStore,
+        statusMessage: '✨ 夫婦クラウドと自動同期しました！',
+      };
     }
 
-    // マージ後のストアを暗号化してGistへ保存（起動時お気に入り写真は端末個別保存のためクラウドへ載せない）
-    // 招待リンク由来の合言葉がセッション鍵に入っている場合も、全端末・Worker共通のデフォルト鍵で統一保存する
-    const writePass =
+    // Gistが空だった初回のみデフォルト鍵で暗号化保存
+    const initialWritePass =
       !effectivePass || isSharedKeywordValid(effectivePass)
         ? defaults.defaultPass
         : effectivePass;
@@ -897,7 +937,7 @@ export async function syncWithGitHub(
         welcomeImageConfig: undefined,
       },
     };
-    const encrypted = await encryptCalendarStore(storeForCloud, writePass);
+    const encrypted = await encryptCalendarStore(storeForCloud, initialWritePass);
     const patchRes = await fetch(gistUrl, {
       method: 'PATCH',
       headers,
@@ -934,6 +974,7 @@ export async function syncWithGitHub(
       cache: 'no-store',
     });
 
+    let repoDecryptedPass = defaults.defaultPass;
     if (getRes.ok) {
       const fileData = await getRes.json();
       existingSha = fileData.sha;
@@ -957,7 +998,9 @@ export async function syncWithGitHub(
         }
         let remoteStore: CalendarDataStore;
         try {
-          remoteStore = await decryptStoreWithFallbackKeys(parsed, effectivePass, defaults.defaultPass);
+          const decRes = await decryptStoreWithFallbackKeys(parsed, effectivePass, defaults.defaultPass);
+          remoteStore = decRes.store;
+          repoDecryptedPass = decRes.usedPass;
         } catch {
           throw new Error('クラウドデータの復号に失敗しました（合言葉/パスワードが違う可能性があります）。データ保護のため上書きを中止しました。');
         }
@@ -967,6 +1010,12 @@ export async function syncWithGitHub(
       throw new Error(`リポジトリデータ取得エラー (${getRes.status})`);
     }
 
+    const repoWritePass =
+      !repoDecryptedPass ||
+      repoDecryptedPass === defaults.defaultPass ||
+      isSharedKeywordValid(repoDecryptedPass)
+        ? defaults.defaultPass
+        : repoDecryptedPass;
     const storeForRepo: CalendarDataStore = {
       ...mergedStore,
       metadata: {
@@ -974,7 +1023,7 @@ export async function syncWithGitHub(
         welcomeImageConfig: undefined,
       },
     };
-    const encrypted = await encryptCalendarStore(storeForRepo, effectivePass);
+    const encrypted = await encryptCalendarStore(storeForRepo, repoWritePass);
     const contentB64 = utf8ToBase64(JSON.stringify(encrypted, null, 2));
 
     const putRes = await fetch(apiUrl, {
@@ -1389,11 +1438,12 @@ export async function loadCloudBackupRevision(
   }
   const parsed = JSON.parse(rawContent) as EncryptedPayload | CalendarDataStore;
   if ('ciphertext' in parsed && parsed.ciphertext) {
-    return await decryptStoreWithFallbackKeys(
+    const decRes = await decryptStoreWithFallbackKeys(
       parsed as EncryptedPayload,
       effectivePass,
       defaults.defaultPass
     );
+    return decRes.store;
   }
   if ('shifts' in parsed && 'events' in parsed) {
     return parsed as CalendarDataStore;

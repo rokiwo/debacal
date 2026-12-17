@@ -24,6 +24,7 @@ import {
 import { getLocalTodayStr, isEventVisibleToPartner } from '../utils/presets';
 import {
   extractPlaceFromShoppingMemo,
+  resolveShoppingDisplayMemoAndPlace,
   splitShoppingTitleAndQuantity,
 } from '../utils/googleCalendar';
 import { useSheetSwipeDismiss } from '../utils/useSheetSwipeDismiss';
@@ -45,17 +46,6 @@ interface ShoppingListModalProps {
 
 const PLACE_FILTER_ALL = '__all__';
 const PLACE_FILTER_NONE = '__none__';
-
-function resolveDisplayMemoAndPlace(item: ScheduleEvent): {
-  displayMemo?: string;
-  displayPlace?: string;
-} {
-  const directPlace = item.shoppingPlace?.trim() || undefined;
-  const extracted = extractPlaceFromShoppingMemo(item.memo);
-  const displayPlace = directPlace || extracted.place;
-  const displayMemo = extracted.memo || (!extracted.place ? item.memo?.trim() || undefined : undefined);
-  return { displayMemo, displayPlace };
-}
 
 export const ShoppingListModal: React.FC<ShoppingListModalProps> = ({
   events,
@@ -112,7 +102,7 @@ export const ShoppingListModal: React.FC<ShoppingListModalProps> = ({
     const counts = new Map<string, number>();
     let noPlaceCount = 0;
     for (const item of allUnboughtItems) {
-      const { displayPlace } = resolveDisplayMemoAndPlace(item);
+      const { displayPlace } = resolveShoppingDisplayMemoAndPlace(item);
       if (displayPlace) {
         counts.set(displayPlace, (counts.get(displayPlace) || 0) + 1);
       } else {
@@ -137,9 +127,18 @@ export const ShoppingListModal: React.FC<ShoppingListModalProps> = ({
     }
   }, [placeFilterOptions, selectedPlaceFilter]);
 
+  // 絞り込み中の場所を切り替えたら追加フォームの場所欄も連動させる
+  useEffect(() => {
+    if (selectedPlaceFilter !== PLACE_FILTER_ALL && selectedPlaceFilter !== PLACE_FILTER_NONE) {
+      setInputPlace(selectedPlaceFilter);
+    } else {
+      setInputPlace('');
+    }
+  }, [selectedPlaceFilter]);
+
   const matchesPlaceFilter = (item: ScheduleEvent) => {
     if (selectedPlaceFilter === PLACE_FILTER_ALL) return true;
-    const { displayPlace } = resolveDisplayMemoAndPlace(item);
+    const { displayPlace } = resolveShoppingDisplayMemoAndPlace(item);
     if (selectedPlaceFilter === PLACE_FILTER_NONE) return !displayPlace;
     return displayPlace === selectedPlaceFilter;
   };
@@ -177,15 +176,19 @@ export const ShoppingListModal: React.FC<ShoppingListModalProps> = ({
     const hasBuyDate = Boolean(buyDateStr.trim());
     const effectiveDate = hasBuyDate ? buyDateStr.trim() : todayStr;
     const toSave: ScheduleEvent[] = [];
+    const seenInBatch = new Set<string>();
 
     for (let i = 0; i < parts.length; i++) {
       const splitRes = splitShoppingTitleAndQuantity(parts[i]);
-      const itemTitle = splitRes.title || parts[i];
+      const itemTitle = (splitRes.title || parts[i]).trim();
+      const normKey = itemTitle.toLowerCase();
+      if (!normKey || seenInBatch.has(normKey)) continue;
+      seenInBatch.add(normKey);
       const mergedMemo = [splitRes.quantity, memoText.trim()].filter(Boolean).join(' / ');
       const mergedPlace = placeText.trim() || splitRes.place || undefined;
       // すでに購入済み履歴に同じ名前のものがあれば未購入に戻して再利用（登録者・個数・場所は今回の入力で上書き）
       const existingBought = shoppingItems.find(
-        (it) => it.isCompleted && it.title.trim().toLowerCase() === itemTitle.toLowerCase()
+        (it) => it.isCompleted && it.title.trim().toLowerCase() === normKey
       );
       if (existingBought) {
         toSave.push({
@@ -203,7 +206,7 @@ export const ShoppingListModal: React.FC<ShoppingListModalProps> = ({
 
       // すでに未購入リストに同名がある場合はスキップ（個数・場所・日付に指定があれば追記更新）
       const existingUnbought = shoppingItems.find(
-        (it) => !it.isCompleted && it.title.trim().toLowerCase() === itemTitle.toLowerCase()
+        (it) => !it.isCompleted && it.title.trim().toLowerCase() === normKey
       );
       if (existingUnbought) {
         if (
@@ -211,9 +214,15 @@ export const ShoppingListModal: React.FC<ShoppingListModalProps> = ({
           (mergedPlace && existingUnbought.shoppingPlace !== mergedPlace) ||
           hasBuyDate
         ) {
+          // 新しく場所を上書きするとき、旧メモ内の「📍 ...」が残らないよう取り除く
+          const nextMemo = mergedMemo
+            ? mergedMemo
+            : mergedPlace && existingUnbought.memo
+            ? extractPlaceFromShoppingMemo(existingUnbought.memo).memo
+            : existingUnbought.memo;
           toSave.push({
             ...existingUnbought,
-            ...(mergedMemo ? { memo: mergedMemo } : {}),
+            memo: nextMemo,
             ...(mergedPlace ? { shoppingPlace: mergedPlace } : {}),
             ...(hasBuyDate ? { date: effectiveDate, shoppingHasDate: true } : {}),
             updatedAt: nowIso,
@@ -255,7 +264,12 @@ export const ShoppingListModal: React.FC<ShoppingListModalProps> = ({
     handleAddItemsFromText(inputTitle, inputMemo, inputDate, inputPlace);
     setInputTitle('');
     setInputMemo('');
-    setInputPlace('');
+    // 場所で絞り込み中なら、続けて同じ場所に追加できるよう場所欄を維持する
+    const keptPlace =
+      selectedPlaceFilter !== PLACE_FILTER_ALL && selectedPlaceFilter !== PLACE_FILTER_NONE
+        ? selectedPlaceFilter
+        : '';
+    setInputPlace(keptPlace);
     setInputDate('');
   };
 
@@ -299,14 +313,15 @@ export const ShoppingListModal: React.FC<ShoppingListModalProps> = ({
     recognition.onresult = (event: any) => {
       const transcript = event?.results?.[0]?.[0]?.transcript || '';
       if (transcript.trim()) {
-        // 「牛乳と卵とパン」のような3品以上の発話もすべて読点に変換して一括追加しやすくする
-        let normalized = transcript.trim().replace(/\s+/g, '、');
-        let prev = '';
-        while (prev !== normalized) {
-          prev = normalized;
-          normalized = normalized.replace(/([^、\s])と([^、\s])/g, '$1、$2');
-        }
-        handleAddItemsFromText(normalized);
+        // 「さとう」「やきとり」など語中の「と」を誤分割しないよう、スペース区切りの「と」のみ読点化
+        // また「イオン 牛乳 2本」のようなスペース区切りの場所・個数表現を保持する
+        const normalized = transcript.trim().replace(/\s+と\s+/g, '、');
+        const activePlace =
+          inputPlace.trim() ||
+          (selectedPlaceFilter !== PLACE_FILTER_ALL && selectedPlaceFilter !== PLACE_FILTER_NONE
+            ? selectedPlaceFilter
+            : '');
+        handleAddItemsFromText(normalized, inputMemo, inputDate, activePlace);
       }
     };
 
@@ -315,7 +330,7 @@ export const ShoppingListModal: React.FC<ShoppingListModalProps> = ({
   };
 
   const startEditing = (item: ScheduleEvent) => {
-    const { displayMemo, displayPlace } = resolveDisplayMemoAndPlace(item);
+    const { displayMemo, displayPlace } = resolveShoppingDisplayMemoAndPlace(item);
     setEditingId(item.id);
     setEditTitle(item.title);
     setEditMemo(displayMemo || '');
@@ -572,11 +587,18 @@ export const ShoppingListModal: React.FC<ShoppingListModalProps> = ({
           {/* 3. 買うものリスト（未購入） */}
           <div className="space-y-2">
             <div className="flex items-center justify-between px-1">
-              <h3 className="font-black text-stone-800 text-xs flex items-center gap-1.5">
+              <h3 className="font-black text-stone-800 text-xs flex items-center gap-1.5 flex-wrap">
                 <span>🛒 買うものリスト</span>
                 <span className="px-2 py-0.5 rounded-full bg-emerald-100 text-emerald-800 text-[10px] font-black">
                   {unboughtItems.length}件
                 </span>
+                {selectedPlaceFilter !== PLACE_FILTER_ALL && (
+                  <span className="px-2 py-0.5 rounded-full bg-sky-100 text-sky-800 text-[10px] font-extrabold">
+                    {selectedPlaceFilter === PLACE_FILTER_NONE
+                      ? '場所なしのみ'
+                      : `📍 ${selectedPlaceFilter}`}
+                  </span>
+                )}
               </h3>
               <span className="text-[10px] text-stone-400 font-bold">
                 左の□タップで買ったチェック✅
@@ -694,7 +716,7 @@ export const ShoppingListModal: React.FC<ShoppingListModalProps> = ({
                           </div>
                           {/* 2行目：個数 ＆ 買う場所（記載がある場合のみ表示・未記載なら空欄） */}
                           {(() => {
-                            const { displayMemo, displayPlace } = resolveDisplayMemoAndPlace(item);
+                            const { displayMemo, displayPlace } = resolveShoppingDisplayMemoAndPlace(item);
                             if (!displayMemo && !displayPlace) return null;
                             return (
                               <div className="w-full flex items-center gap-1.5 flex-wrap">
@@ -770,12 +792,18 @@ export const ShoppingListModal: React.FC<ShoppingListModalProps> = ({
                   className="px-2.5 py-1 rounded-xl bg-rose-50 hover:bg-rose-100 text-rose-600 border border-rose-200 font-extrabold text-[11px] flex items-center gap-1 transition-colors"
                 >
                   <Trash2 className="w-3.5 h-3.5" />
-                  <span>購入済みをまとめて消去</span>
+                  <span>
+                    {selectedPlaceFilter === PLACE_FILTER_ALL
+                      ? '購入済みをまとめて消去'
+                      : '表示中の購入済みを消去'}
+                  </span>
                 </button>
               </div>
 
               <div className="space-y-1.5">
-                {boughtItems.map((item) => (
+                {boughtItems.map((item) => {
+                  const { displayMemo, displayPlace } = resolveShoppingDisplayMemoAndPlace(item);
+                  return (
                   <div
                     key={item.id}
                     className="flex items-center justify-between gap-2 p-2.5 rounded-xl bg-stone-100/80 border border-stone-200/70 text-stone-500"
@@ -793,9 +821,14 @@ export const ShoppingListModal: React.FC<ShoppingListModalProps> = ({
                       <span className="line-through font-bold text-xs truncate">
                         {item.title}
                       </span>
-                      {item.memo && (
+                      {displayMemo && (
                         <span className="text-[10px] text-stone-400 truncate">
-                          ({item.memo})
+                          ({displayMemo})
+                        </span>
+                      )}
+                      {displayPlace && (
+                        <span className="text-[10px] text-sky-600/80 font-bold shrink-0">
+                          📍 {displayPlace}
                         </span>
                       )}
                     </div>
@@ -819,7 +852,8 @@ export const ShoppingListModal: React.FC<ShoppingListModalProps> = ({
                       </button>
                     </div>
                   </div>
-                ))}
+                  );
+                })}
               </div>
             </div>
           )}
