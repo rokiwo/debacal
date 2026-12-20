@@ -3209,14 +3209,18 @@ export async function syncWithGoogleCalendar(
             syncedForThis &&
             !wasPushedNow &&
             (lastSyncedMs === 0 || locTimeMs <= lastSyncedMs);
+          // GAS側が「Google側の方が新しい」ため上書きをスキップしたケース（wasPushedNow=true かつ remTimeMs > locTimeMs + 5秒）でも
+          // 完了・更新が永久に無視されるデッドロックを防ぎ、Google側の最新状態を確実に採用する
+          const remoteIsClearlyNewer = remTimeMs > locTimeMs + 5000;
 
           // 今まさにプッシュした直後のタスクや未同期ローカル変更があるタスクは、
           // Google側の古い/ラグのある状態で絶対に上書き戻ししない（完了直後の復活バグ防止）
           if (
             hasTaskDiff &&
-            !wasPushedNow &&
-            syncedForThis &&
-            (remTimeMs > locTimeMs + 2000 || hasNoUnpushedLocalEdit)
+            (remoteIsClearlyNewer ||
+              (!wasPushedNow &&
+                syncedForThis &&
+                (remTimeMs > locTimeMs + 2000 || hasNoUnpushedLocalEdit)))
           ) {
             taskIds[tKey] = remTask.googleTaskId;
             if (remTask.googleTaskListId) taskListIds[tKey] = remTask.googleTaskListId;
@@ -3226,6 +3230,9 @@ export async function syncWithGoogleCalendar(
               syncedBy[otherKey] = false;
               needsMirrorFollowUp = true;
             }
+            const nextUpdatedIso = new Date(
+              Math.max(Date.now(), remTimeMs, locTimeMs + 1000)
+            ).toISOString();
             const updatedEv: ScheduleEvent = {
               ...matchedLocal,
               title: cleanTaskTitle,
@@ -3250,7 +3257,7 @@ export async function syncWithGoogleCalendar(
                 taskListIds.partnerB ||
                 remTask.googleTaskListId ||
                 matchedLocal.googleTaskListId,
-              updatedAt: remTask.updatedAt || new Date().toISOString(),
+              updatedAt: nextUpdatedIso,
             };
             updatedEv.googleTaskSynced = computeGlobalTaskSynced(updatedEv, syncedBy);
             nextEvents[matchedLocal.id] = updatedEv;
