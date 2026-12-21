@@ -1869,15 +1869,21 @@ export function matchStampForRemoteShift(
     }
   }
 
-  // 2. 定番の表記ゆれ（休み／公休／休日、年休／有休／有給）
-  const paidLeaveAliases = new Set(['年休', '有休', '有給', '有給休暇', '有休休暇']);
-  if (paidLeaveAliases.has(token)) {
-    const found = partnerStamps.find((st) => {
-      const l = normalizeShiftMatchToken(st.label);
-      const s = normalizeShiftMatchToken(st.shortLabel);
-      return paidLeaveAliases.has(l) || paidLeaveAliases.has(s);
-    });
-    if (found) return found;
+  // 2. 定番の表記ゆれ（休み／公休／休日、年休／有休／有給、早番⇔早出、遅番⇔遅出）
+  const aliasGroups = [
+    new Set(['年休', '有休', '有給', '有給休暇', '有休休暇']),
+    new Set(['早出', '早番']),
+    new Set(['遅出', '遅番']),
+  ];
+  for (const group of aliasGroups) {
+    if (group.has(token)) {
+      const found = partnerStamps.find((st) => {
+        const l = normalizeShiftMatchToken(st.label);
+        const s = normalizeShiftMatchToken(st.shortLabel);
+        return group.has(l) || group.has(s);
+      });
+      if (found) return found;
+    }
   }
 
   const holidayAliases = new Set(['休み', '休', '公休', '休日', 'OFF']);
