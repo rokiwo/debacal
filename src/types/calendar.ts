@@ -175,6 +175,9 @@ export interface WelcomeImageConfig {
   updatedAt?: string;        // 最終更新日時 ISO 8601
 }
 
+// シフトのGoogleカレンダー同期方向（双方向同時ONによる二重登録・競合バグを防ぐため排他3択）
+export type ShiftSyncDirection = 'off' | 'fromGoogle' | 'toGoogle';
+
 // Googleカレンダー双方向自動同期（GASブリッジ）設定
 export interface GoogleCalendarSyncConfig {
   enabled: boolean;
@@ -187,8 +190,11 @@ export interface GoogleCalendarSyncConfig {
   partnerBCalendarId?: string;
   // ふたり共有GoogleカレンダーID（任意：指定すると二人予定をここへ同期）
   sharedCalendarId?: string;
+  // パートナー別のシフト同期方向（'off'=しない / 'fromGoogle'=Google→ペアカレのみ / 'toGoogle'=ペアカレ→Googleのみ）
+  partnerAShiftSyncDirection?: ShiftSyncDirection;
+  partnerBShiftSyncDirection?: ShiftSyncDirection;
   // 1つのGAS URLで複数カレンダー（ゆうと・さや・共有）をまとめて同期する統合モードか、個別URLか
-  syncShifts?: boolean;                      // ペアカレのシフトもGoogleカレンダーへ自動書き込みするか（デフォルトtrue）
+  syncShifts?: boolean;                      // 後方互換用フラグ（partnerA/BShiftSyncDirection 優先）
   syncPartnerShiftsToOwnCalendar?: boolean;  // 相手のシフトも自分のGoogleカレンダーに表示するか（デフォルトfalse）
   syncRangePastDays?: number;   // 過去何日分を同期するか（デフォルト30日）
   syncRangeFutureDays?: number; // 未来何日分を同期するか（デフォルト120日）

@@ -7,6 +7,7 @@ import {
   PartnerId,
   ScheduleEvent,
   ShiftEntry,
+  ShiftSyncDirection,
   StampPreset,
 } from '../types/calendar';
 import {
@@ -2071,14 +2072,24 @@ export async function syncWithGoogleCalendar(
   const nextShifts: Record<string, ShiftEntry> = { ...(store.shifts || {}) };
   const stampMap = new Map((store.stamps || []).map((st) => [st.id, st]));
   const SHIFT_PAIRCAL_ID_PREFIX = 'paircal_shift_';
-  const shouldSyncShifts = config.syncShifts !== false;
+  const getShiftSyncDir = (pid: PartnerId): ShiftSyncDirection => {
+    const explicit =
+      pid === 'partnerA'
+        ? config.partnerAShiftSyncDirection
+        : config.partnerBShiftSyncDirection;
+    if (explicit === 'off' || explicit === 'fromGoogle' || explicit === 'toGoogle') {
+      return explicit;
+    }
+    return config.syncShifts === false ? 'fromGoogle' : 'toGoogle';
+  };
   const syncPartnerShifts = Boolean(config.syncPartnerShiftsToOwnCalendar);
 
   const shouldSyncShiftToTarget = (
     shift: ShiftEntry,
     targetKey: 'partnerA' | 'partnerB' | 'shared'
   ): boolean => {
-    if (!shouldSyncShifts) return false;
+    // ペアカレ → Googleカレンダー送信が明示的に選ばれているパートナーのみ書き込む（Google→ペアカレ側へ二重書き込みしない！）
+    if (getShiftSyncDir(shift.partnerId) !== 'toGoogle') return false;
     if (targetKey === 'shared') return true;
     if (shift.partnerId === targetKey) return true;
     return syncPartnerShifts;
@@ -2292,8 +2303,8 @@ export async function syncWithGoogleCalendar(
         if (!s || !s.date) return false;
         const existingGId = s.googleEventIds?.[target.key];
         if (!existingGId) return false;
-        if (s.deletedAt) return true;
-        if (!shouldSyncShifts) return false;
+        if (s.deletedAt) return getShiftSyncDir(s.partnerId) === 'toGoogle';
+        if (getShiftSyncDir(s.partnerId) !== 'toGoogle') return false;
         return !shouldSyncShiftToTarget(s, target.key);
       })
       .map((s) => ({
@@ -2743,11 +2754,11 @@ export async function syncWithGoogleCalendar(
         if (shiftId.startsWith(`${rem.date}_`)) {
           const curShift = nextShifts[shiftId];
           if (
-            shouldSyncShifts &&
             curShift &&
             !curShift.deletedAt &&
             (target.key === 'partnerA' || target.key === 'partnerB') &&
-            curShift.partnerId === target.key
+            curShift.partnerId === target.key &&
+            getShiftSyncDir(target.key) === 'fromGoogle'
           ) {
             const remTimeMs = Date.parse(rem.updatedAt || '') || 0;
             const locTimeMs = Date.parse(curShift.updatedAt || '') || 0;
@@ -2812,7 +2823,7 @@ export async function syncWithGoogleCalendar(
           ? explicitShiftPartner
           : undefined;
 
-      if (shiftTargetPartner) {
+      if (shiftTargetPartner && getShiftSyncDir(shiftTargetPartner) === 'fromGoogle') {
         const partnerName = store.metadata.partners[shiftTargetPartner]?.name;
         const matchedStamp = matchStampForRemoteShift(
           rem.title || '',
@@ -2964,6 +2975,21 @@ export async function syncWithGoogleCalendar(
           (e) =>
             e.googleEventIds?.[target.key] === rem.googleEventId ||
             e.googleEventId === rem.googleEventId
+        );
+      }
+      // 同一日付・同一タイトル・同一開始時刻の未紐付けイベントがあれば重複作成せず紐付け統合する
+      if (!matchedLocal && rem.title) {
+        const normRemTitle = rem.title.trim();
+        const normRemStart = rem.isAllDay ? '' : rem.startTime || '';
+        matchedLocal = Object.values(nextEvents).find(
+          (e) =>
+            e &&
+            !e.deletedAt &&
+            !e.isTask &&
+            e.date === rem.date &&
+            e.title.trim() === normRemTitle &&
+            (e.isAllDay ? '' : e.startTime || '') === normRemStart &&
+            !e.googleEventIds?.[target.key]
         );
       }
 

@@ -29,6 +29,7 @@ import {
   GoogleCalendarSyncConfig,
   PartnerId,
   ScheduleEvent,
+  ShiftSyncDirection,
   WelcomeImageConfig,
 } from '../types/calendar';
 import { decryptCalendarStore, encryptCalendarStore } from '../utils/crypto';
@@ -123,6 +124,14 @@ export const SettingsAndSyncModal: React.FC<SettingsAndSyncModalProps> = ({
   const [gcalEnabled, setGcalEnabled] = useState<boolean>(gcalSyncConfig.enabled ?? false);
   const [gcalAutoSync, setGcalAutoSync] = useState<boolean>(gcalSyncConfig.autoSync ?? true);
   const [gcalSyncShifts, setGcalSyncShifts] = useState<boolean>(gcalSyncConfig.syncShifts ?? true);
+  const [partnerAShiftSyncDir, setPartnerAShiftSyncDir] = useState<ShiftSyncDirection>(
+    gcalSyncConfig.partnerAShiftSyncDirection ||
+      (gcalSyncConfig.syncShifts === false ? 'fromGoogle' : 'toGoogle')
+  );
+  const [partnerBShiftSyncDir, setPartnerBShiftSyncDir] = useState<ShiftSyncDirection>(
+    gcalSyncConfig.partnerBShiftSyncDirection ||
+      (gcalSyncConfig.syncShifts === false ? 'fromGoogle' : 'toGoogle')
+  );
   const [gcalSyncPartnerShifts, setGcalSyncPartnerShifts] = useState<boolean>(
     gcalSyncConfig.syncPartnerShiftsToOwnCalendar ?? false
   );
@@ -157,7 +166,9 @@ export const SettingsAndSyncModal: React.FC<SettingsAndSyncModalProps> = ({
       partnerBGasUrl: effectiveGasB,
       partnerBCalendarId: effectiveCalB,
       sharedCalendarId: sharedCalendarId.trim(),
-      syncShifts: gcalSyncShifts,
+      partnerAShiftSyncDirection: partnerAShiftSyncDir,
+      partnerBShiftSyncDirection: partnerBShiftSyncDir,
+      syncShifts: partnerAShiftSyncDir === 'toGoogle' || partnerBShiftSyncDir === 'toGoogle',
       syncPartnerShiftsToOwnCalendar: gcalSyncPartnerShifts,
       syncRangePastDays: gcalSyncConfig.syncRangePastDays || 60,
       syncRangeFutureDays: gcalSyncConfig.syncRangeFutureDays || 180,
@@ -516,6 +527,14 @@ export const SettingsAndSyncModal: React.FC<SettingsAndSyncModalProps> = ({
     setGcalEnabled(gcalSyncConfig.enabled ?? false);
     setGcalAutoSync(gcalSyncConfig.autoSync ?? true);
     setGcalSyncShifts(gcalSyncConfig.syncShifts ?? true);
+    setPartnerAShiftSyncDir(
+      gcalSyncConfig.partnerAShiftSyncDirection ||
+        (gcalSyncConfig.syncShifts === false ? 'fromGoogle' : 'toGoogle')
+    );
+    setPartnerBShiftSyncDir(
+      gcalSyncConfig.partnerBShiftSyncDirection ||
+        (gcalSyncConfig.syncShifts === false ? 'fromGoogle' : 'toGoogle')
+    );
     setGcalSyncPartnerShifts(gcalSyncConfig.syncPartnerShiftsToOwnCalendar ?? false);
     setPartnerAGasUrl(gcalSyncConfig.partnerAGasUrl || '');
     setPartnerACalendarId(gcalSyncConfig.partnerACalendarId || 'primary');
@@ -1799,31 +1818,89 @@ export const SettingsAndSyncModal: React.FC<SettingsAndSyncModalProps> = ({
                     </span>
                   </label>
 
-                  <label className="flex items-center gap-2 cursor-pointer select-none">
-                    <input
-                      type="checkbox"
-                      checked={gcalSyncShifts}
-                      onChange={(e) => setGcalSyncShifts(e.target.checked)}
-                      className="w-4 h-4 rounded text-[#126875] focus:ring-[#56CFE1]"
-                    />
-                    <span className="font-extrabold text-[#126875] text-xs">
-                      📅 シフトもGoogleカレンダーと双方向自動同期（Google入力もシフト枠に反映）
-                    </span>
-                  </label>
+                  {/* 📅 シフト同期の方向選択（双方向同時ONによる競合バグを防ぐため1方向のみ選択） */}
+                  <div className="pt-2 border-t border-stone-200/70 space-y-2.5">
+                    <div>
+                      <div className="font-extrabold text-[#126875] text-xs">
+                        📅 シフトのGoogleカレンダー同期方向（どちらか1方向のみ選択）
+                      </div>
+                      <p className="text-[10px] text-stone-500 font-bold mt-0.5">
+                        ※両方ONにすると二重登録・競合が起きるため、各自「Google→ペアカレ」か「ペアカレ→Google」のどちらか片方だけ選べます
+                      </p>
+                    </div>
 
-                  {gcalSyncShifts && (
-                    <label className="flex items-center gap-2 cursor-pointer select-none">
-                      <input
-                        type="checkbox"
-                        checked={gcalSyncPartnerShifts}
-                        onChange={(e) => setGcalSyncPartnerShifts(e.target.checked)}
-                        className="w-4 h-4 rounded text-[#126875] focus:ring-[#56CFE1]"
-                      />
-                      <span className="font-bold text-stone-600 text-xs">
-                        👫 相手のシフトも自分のGoogleカレンダーに表示する
-                      </span>
-                    </label>
-                  )}
+                    {(
+                      [
+                        {
+                          pid: 'partnerA' as const,
+                          name: store.metadata.partners.partnerA.name,
+                          avatar: store.metadata.partners.partnerA.avatar,
+                          value: partnerAShiftSyncDir,
+                          onChange: (v: ShiftSyncDirection) => {
+                            setPartnerAShiftSyncDir(v);
+                            setGcalSyncShifts(v === 'toGoogle' || partnerBShiftSyncDir === 'toGoogle');
+                          },
+                          accent: 'bg-[#126875] text-white border-[#126875]',
+                        },
+                        {
+                          pid: 'partnerB' as const,
+                          name: store.metadata.partners.partnerB.name,
+                          avatar: store.metadata.partners.partnerB.avatar,
+                          value: partnerBShiftSyncDir,
+                          onChange: (v: ShiftSyncDirection) => {
+                            setPartnerBShiftSyncDir(v);
+                            setGcalSyncShifts(partnerAShiftSyncDir === 'toGoogle' || v === 'toGoogle');
+                          },
+                          accent: 'bg-[#6638A6] text-white border-[#6638A6]',
+                        },
+                      ]
+                    ).map((row) => (
+                      <div
+                        key={row.pid}
+                        className="p-2.5 rounded-xl bg-white border border-stone-200/80 space-y-1.5"
+                      >
+                        <div className="text-[11px] font-black text-stone-700">
+                          {row.avatar} {row.name}のシフト同期
+                        </div>
+                        <div className="grid grid-cols-3 gap-1">
+                          {(
+                            [
+                              { id: 'off' as const, label: '🚫 しない' },
+                              { id: 'fromGoogle' as const, label: '📥 Google→ペアカレ' },
+                              { id: 'toGoogle' as const, label: '📤 ペアカレ→Google' },
+                            ]
+                          ).map((opt) => (
+                            <button
+                              key={opt.id}
+                              type="button"
+                              onClick={() => row.onChange(opt.id)}
+                              className={`py-1.5 px-1.5 rounded-lg text-[10px] font-extrabold border transition-all ${
+                                row.value === opt.id
+                                  ? `${row.accent} shadow-2xs`
+                                  : 'bg-stone-50 text-stone-600 border-stone-200 hover:bg-stone-100'
+                              }`}
+                            >
+                              {opt.label}
+                            </button>
+                          ))}
+                        </div>
+                      </div>
+                    ))}
+
+                    {(partnerAShiftSyncDir === 'toGoogle' || partnerBShiftSyncDir === 'toGoogle') && (
+                      <label className="flex items-center gap-2 cursor-pointer select-none">
+                        <input
+                          type="checkbox"
+                          checked={gcalSyncPartnerShifts}
+                          onChange={(e) => setGcalSyncPartnerShifts(e.target.checked)}
+                          className="w-4 h-4 rounded text-[#126875] focus:ring-[#56CFE1]"
+                        />
+                        <span className="font-bold text-stone-600 text-xs">
+                          👫 「ペアカレ→Google」設定のシフトを相手のGoogleカレンダーにも表示する
+                        </span>
+                      </label>
+                    )}
+                  </div>
                 </div>
 
                 {/* 🐻 パートナーA（ゆうと）のGoogleカレンダー設定 */}
