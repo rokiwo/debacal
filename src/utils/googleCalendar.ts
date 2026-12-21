@@ -2662,52 +2662,56 @@ export async function syncWithGoogleCalendar(
       seenGoogleIdsInRemote.add(rem.googleEventId);
 
       // ペアカレがGoogleへ書き込んだシフトイベントは通常予定として重複取り込みしない（Google側で編集されていればシフト枠を更新）
+      // ※Googleカレンダー上で別の日へ「複製（コピー）」した予定は説明欄の古い [PAIRCAL_ID:paircal_shift_元の日付_...] が残るため、
+      //   日付が一致する場合のみ元シフトとみなし、別日付なら通常のシフト自動取込へ流す！
       if (rem.paircalId && rem.paircalId.startsWith(SHIFT_PAIRCAL_ID_PREFIX)) {
         const shiftId = rem.paircalId.slice(SHIFT_PAIRCAL_ID_PREFIX.length);
-        const curShift = nextShifts[shiftId];
-        if (
-          shouldSyncShifts &&
-          curShift &&
-          !curShift.deletedAt &&
-          (target.key === 'partnerA' || target.key === 'partnerB') &&
-          curShift.partnerId === target.key
-        ) {
-          const remTimeMs = Date.parse(rem.updatedAt || '') || 0;
-          const locTimeMs = Date.parse(curShift.updatedAt || '') || 0;
-          if (remTimeMs > locTimeMs + 2000) {
-            const matchedStamp = matchStampForRemoteShift(
-              rem.title || '',
-              store.stamps || [],
-              target.key,
-              store.metadata.partners[target.key]?.name
-            );
-            if (matchedStamp) {
-              const nextStart = rem.isAllDay ? matchedStamp.startTime : rem.startTime || matchedStamp.startTime;
-              const nextEnd = rem.isAllDay ? matchedStamp.endTime : rem.endTime || matchedStamp.endTime;
-              if (
-                curShift.stampId !== matchedStamp.id ||
-                (curShift.startTime || '') !== (nextStart || '') ||
-                (curShift.endTime || '') !== (nextEnd || '')
-              ) {
-                nextShifts[shiftId] = {
-                  ...curShift,
-                  stampId: matchedStamp.id,
-                  customLabel: undefined,
-                  startTime: nextStart,
-                  endTime: nextEnd,
-                  googleCalSynced: true,
-                  googleEventIds: {
-                    ...(curShift.googleEventIds || {}),
-                    [target.key]: rem.googleEventId,
-                  },
-                  updatedAt: rem.updatedAt || new Date().toISOString(),
-                };
-                totalUpdated++;
+        if (shiftId.startsWith(`${rem.date}_`)) {
+          const curShift = nextShifts[shiftId];
+          if (
+            shouldSyncShifts &&
+            curShift &&
+            !curShift.deletedAt &&
+            (target.key === 'partnerA' || target.key === 'partnerB') &&
+            curShift.partnerId === target.key
+          ) {
+            const remTimeMs = Date.parse(rem.updatedAt || '') || 0;
+            const locTimeMs = Date.parse(curShift.updatedAt || '') || 0;
+            if (remTimeMs > locTimeMs + 2000) {
+              const matchedStamp = matchStampForRemoteShift(
+                rem.title || '',
+                store.stamps || [],
+                target.key,
+                store.metadata.partners[target.key]?.name
+              );
+              if (matchedStamp) {
+                const nextStart = rem.isAllDay ? matchedStamp.startTime : rem.startTime || matchedStamp.startTime;
+                const nextEnd = rem.isAllDay ? matchedStamp.endTime : rem.endTime || matchedStamp.endTime;
+                if (
+                  curShift.stampId !== matchedStamp.id ||
+                  (curShift.startTime || '') !== (nextStart || '') ||
+                  (curShift.endTime || '') !== (nextEnd || '')
+                ) {
+                  nextShifts[shiftId] = {
+                    ...curShift,
+                    stampId: matchedStamp.id,
+                    customLabel: undefined,
+                    startTime: nextStart,
+                    endTime: nextEnd,
+                    googleCalSynced: true,
+                    googleEventIds: {
+                      ...(curShift.googleEventIds || {}),
+                      [target.key]: rem.googleEventId,
+                    },
+                    updatedAt: rem.updatedAt || new Date().toISOString(),
+                  };
+                  totalUpdated++;
+                }
               }
             }
           }
+          continue;
         }
-        continue;
       }
 
       if (rem.title && /^🔔 ペアカレ通知連携テスト/.test(rem.title)) {
@@ -2868,8 +2872,20 @@ export async function syncWithGoogleCalendar(
       // 対応するローカルイベントを検索
       let matchedLocal: ScheduleEvent | undefined;
       if (rem.paircalId && nextEvents[rem.paircalId]) {
-        matchedLocal = nextEvents[rem.paircalId];
-      } else {
+        const cand = nextEvents[rem.paircalId];
+        const existingGId =
+          cand.googleEventIds?.[target.key] ||
+          (target.key === 'partnerA' ? cand.googleEventId : undefined);
+        // Googleカレンダー上で別の日へ複製（コピー）された予定は別googleEventIdかつ別日付になるため、新規予定として取り込む
+        const isDuplicatedOnOtherDate =
+          Boolean(existingGId) &&
+          existingGId !== rem.googleEventId &&
+          cand.date !== rem.date;
+        if (!isDuplicatedOnOtherDate) {
+          matchedLocal = cand;
+        }
+      }
+      if (!matchedLocal) {
         matchedLocal = Object.values(nextEvents).find(
           (e) =>
             e.googleEventIds?.[target.key] === rem.googleEventId ||
