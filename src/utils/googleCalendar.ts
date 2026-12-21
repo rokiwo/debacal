@@ -1986,7 +1986,7 @@ export async function syncWithGoogleCalendar(
 
   const isTasksOnlyMode = Boolean(options?.tasksOnly);
   const pastDays = Math.min(config.syncRangePastDays ?? 30, 30);
-  const futureDays = Math.min(config.syncRangeFutureDays ?? 90, 90);
+  const futureDays = Math.max(config.syncRangeFutureDays ?? 180, 180);
   const now = new Date();
   const syncStartedIso = now.toISOString();
   const minDateObj = new Date(now.getTime() - pastDays * 86400000);

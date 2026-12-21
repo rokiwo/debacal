@@ -1211,13 +1211,14 @@ export const App: React.FC = () => {
     };
   }, [isLoaded, runSerializedCloudSync, runSerializedGoogleSync, sessionPassword, setStore]);
 
-  // 買い物リスト・タスク画面を開いた瞬間にも夫婦クラウドを即同期し、相手の完了チェックをすぐ反映
+  // 買い物リスト・タスク画面を開いた瞬間に夫婦クラウド＋Google ToDo高速同期（1〜2秒）を同時実行し、別レシピアプリや相手の変更を即反映！
   useEffect(() => {
     if (!isLoaded) return;
     if (shoppingListOpen || taskManagerOpen) {
       void runSerializedCloudSync();
+      void runSerializedGoogleSync(true);
     }
-  }, [isLoaded, shoppingListOpen, taskManagerOpen, runSerializedCloudSync]);
+  }, [isLoaded, shoppingListOpen, taskManagerOpen, runSerializedCloudSync, runSerializedGoogleSync]);
 
   // ストア変更時のローカル保存＆自動クラウド同期＆自動Googleカレンダー/タスク双方向同期
   const commitStore = useCallback(
@@ -1861,7 +1862,7 @@ export const App: React.FC = () => {
           [stampedEv.id]: stampedEv,
         },
       };
-      void commitStore(nextStore, true, true);
+      void commitStore(nextStore, true, true, Boolean(stampedEv.isTask));
       const [, m, d] = stampedEv.date.split('-').map(Number);
       showToast(
         `${stampedEv.isTask ? '✅' : '📅'} ${m}/${d} に「${stampedEv.title}」を登録しました💕`
@@ -1903,7 +1904,8 @@ export const App: React.FC = () => {
           ? { ...ev, googleTaskSynced: false, googleTaskSyncedBy: undefined }
           : { ...ev, googleCalSynced: false };
       }
-      void commitStore({ ...curStore, events: nextEvents }, true, true);
+      const allAreTasks = evs.every((ev) => Boolean(ev.isTask));
+      void commitStore({ ...curStore, events: nextEvents }, true, true, allAreTasks);
       showToast(`✅ ${evs.length}件のタスクを更新しました💕`);
 
       const addedShop = evs.filter(
@@ -2403,6 +2405,7 @@ export const App: React.FC = () => {
             snapshotAtStart.metadata?.googleCalendarSyncConfig || gcalSyncConfig
           );
       gcalSyncInFlightRef.current = true;
+      gcalSyncPendingTasksOnlyRef.current = tasksOnly;
       beginSync();
       try {
         void saveLocalBackupSnapshot(snapshotAtStart, 'Google手動同期前', {
@@ -2474,8 +2477,10 @@ export const App: React.FC = () => {
         gcalSyncInFlightRef.current = false;
         endSync();
         if (gcalSyncPendingRef.current) {
+          const nextTasksOnly = gcalSyncPendingTasksOnlyRef.current;
           gcalSyncPendingRef.current = false;
-          void runSerializedGoogleSync();
+          gcalSyncPendingTasksOnlyRef.current = false;
+          void runSerializedGoogleSync(nextTasksOnly);
         }
       }
     },
