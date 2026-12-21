@@ -441,12 +441,12 @@ export const TopHeader: React.FC<TopHeaderProps> = ({
                 </button>
               )}
 
-              {/* ✅ すべて既読にするクイックボタン（新着がある時だけヘッダーにも即座に表示！） */}
+              {/* ✅ すべて既読にするクイックボタン（新着がある時はスマホでも即1タップで消せる！） */}
               {partnerNewCount > 0 && (
                 <button
                   type="button"
                   onClick={onMarkSeenNow}
-                  className="hidden sm:flex items-center gap-0.5 px-2 py-1 rounded-xl bg-white hover:bg-emerald-50 text-emerald-600 border border-emerald-300 text-[11px] font-black shadow-2xs active:scale-95 transition-all shrink-0"
+                  className="flex items-center gap-0.5 px-2 py-1 rounded-xl bg-white hover:bg-emerald-50 text-emerald-600 border border-emerald-300 text-[11px] font-black shadow-2xs active:scale-95 transition-all shrink-0"
                   title="相手の新着予定をすべて既読にする"
                 >
                   <CheckCircle2 className="w-3.5 h-3.5 text-emerald-500" />

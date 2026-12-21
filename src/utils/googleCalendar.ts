@@ -2414,17 +2414,26 @@ export async function syncWithGoogleCalendar(
           }
         };
 
-        // 1回の同期で送るカレンダー予定・シフトは最大8件に制限（大量シフト送信でくるくるが長引くのを防止・2〜5秒で完了）
-        const MAX_CAL_UPSERTS_PER_SYNC = 8;
+        // 1回の同期で送るカレンダー予定・シフトは最大12件に制限しつつ、
+        // 「今入力・更新した最新アイテム（updatedAtが新しい順）」を最優先で先頭に並べて即Google反映させる！
+        const MAX_CAL_UPSERTS_PER_SYNC = 12;
         const cooldownKey = `${item.target.key}:${item.target.gasUrl}`;
         const inCalWriteCooldown =
           item.target.syncTasks &&
           (calendarWriteCooldownUntil.get(cooldownKey) || 0) > Date.now();
+        const prioritizedUpserts =
+          item.upserts.length > 1
+            ? [...item.upserts].sort(
+                (a, b) =>
+                  (Date.parse(String(b.updatedAt || '')) || 0) -
+                  (Date.parse(String(a.updatedAt || '')) || 0)
+              )
+            : item.upserts;
         const batchUpserts = inCalWriteCooldown
           ? []
-          : item.upserts.length > MAX_CAL_UPSERTS_PER_SYNC
-          ? item.upserts.slice(0, MAX_CAL_UPSERTS_PER_SYNC)
-          : item.upserts;
+          : prioritizedUpserts.length > MAX_CAL_UPSERTS_PER_SYNC
+          ? prioritizedUpserts.slice(0, MAX_CAL_UPSERTS_PER_SYNC)
+          : prioritizedUpserts;
         const batchDeletions = inCalWriteCooldown ? [] : item.deletions;
 
         let attempt = await postToGas(

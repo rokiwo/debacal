@@ -1388,6 +1388,7 @@ export const App: React.FC = () => {
           partnerId,
           stampId: activeExisting?.stampId || '',
           googleEventIds: activeExisting?.googleEventIds,
+          googleCalSynced: false,
           createdBy: activePartner,
           createdAt: activeExisting?.createdAt || nowIso,
           updatedAt: nowIso,
@@ -1450,6 +1451,7 @@ export const App: React.FC = () => {
                 ? 'tentative'
                 : activeExisting?.overtimeStatus || 'confirmed'
               : 'confirmed',
+          googleCalSynced: false,
           createdBy: activePartner,
           createdAt: activeExisting?.createdAt || nowIso,
           updatedAt: nowIso,
@@ -1559,6 +1561,7 @@ export const App: React.FC = () => {
         partnerId,
         stampId:
           (cleanPatch.stampId !== undefined ? cleanPatch.stampId : existingStampValid) || '',
+        googleCalSynced: false,
         updatedAt: nowIso,
         deletedAt: null,
       };

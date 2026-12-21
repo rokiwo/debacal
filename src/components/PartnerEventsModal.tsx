@@ -203,23 +203,22 @@ export const PartnerEventsModal: React.FC<PartnerEventsModalProps> = ({
             </button>
           </div>
 
-          {/* 「すべて既読にする」ボタン */}
+          {/* 「すべて既読にする」ボタン（常に押せて確実に赤丸・既読時刻を更新可能） */}
           <div className="mt-3 flex items-center gap-2">
             <button
               type="button"
               onClick={handleMarkAllAsSeen}
-              disabled={totalNewCount === 0}
               className={`flex-1 py-2 px-3 rounded-2xl text-xs sm:text-sm font-black flex items-center justify-center gap-1.5 transition-all shadow-xs ${
                 totalNewCount > 0
                   ? 'bg-[#FF8FAB] hover:bg-[#FF7597] text-white active:scale-[0.98]'
-                  : 'bg-stone-100 text-stone-400 cursor-default'
+                  : 'bg-emerald-50 hover:bg-emerald-100 text-emerald-700 border border-emerald-200 active:scale-[0.98]'
               }`}
             >
               <CheckCheck className="w-4 h-4" />
               <span>
                 {totalNewCount > 0
                   ? `すべて既読にする (新着 ${totalNewCount}件をクリア)`
-                  : 'すべて既読済みです ✨'}
+                  : 'すべて既読済みです ✨（念のため既読時刻を再更新）'}
               </span>
             </button>
           </div>

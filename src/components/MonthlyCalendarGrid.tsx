@@ -369,10 +369,9 @@ export const MonthlyCalendarGrid: React.FC<MonthlyCalendarGridProps> = ({
             </span>
           )}
 
-        {/* 未読ドット */}
+        {/* 自分がまだ確認していない相手の新着シフトのみ未読ドットを表示 */}
         {shift &&
-          (isUnreadByPartner(shift.updatedAt, shift.createdBy) ||
-            isNewFromPartner(shift.updatedAt, shift.createdBy)) && (
+          isNewFromPartner(shift.updatedAt, shift.createdBy) && (
             <span
               className={`absolute -top-0.5 -right-0.5 w-1.5 h-1.5 rounded-full ${unreadColorClass} ring-1 ring-white`}
             />
@@ -1192,8 +1191,9 @@ export const MonthlyCalendarGrid: React.FC<MonthlyCalendarGridProps> = ({
                 <div className="flex-1 flex flex-col gap-[2px] min-w-0">
                   {visibleEvents.map((ev) => {
                     const cat = resolveCategoryInfo(ev.categoryId, store.categories, store.metadata);
-                    const unreadForOther = isUnreadByPartner(ev.updatedAt, ev.updatedBy || ev.createdBy);
-                    const unreadForMe = isNewFromPartner(ev.updatedAt, ev.updatedBy || ev.createdBy);
+                    const unreadForMe =
+                      !ev.syncedFromGoogle &&
+                      isNewFromPartner(ev.updatedAt, ev.updatedBy || ev.createdBy);
 
                     return (
                       <div
@@ -1240,11 +1240,9 @@ export const MonthlyCalendarGrid: React.FC<MonthlyCalendarGridProps> = ({
                             <span className="truncate">{ev.title}</span>
                           </div>
 
-                          {(unreadForOther || unreadForMe) && (
+                          {unreadForMe && (
                             <span
-                              className={`shrink-0 w-1.5 h-1.5 rounded-full ring-1 ring-white ${
-                                unreadForMe ? 'bg-rose-500 animate-ping' : 'bg-[#FF8FAB]'
-                              }`}
+                              className="shrink-0 w-1.5 h-1.5 rounded-full ring-1 ring-white bg-rose-500"
                             />
                           )}
                         </div>
