@@ -948,7 +948,8 @@ export const App: React.FC = () => {
   const gcalSyncPendingRef = useRef<boolean>(false);
   const mirrorFollowUpUsedRef = useRef<boolean>(false);
   const runSerializedCloudSyncRef = useRef<() => Promise<void>>(async () => {});
-  const runSerializedGoogleSyncRef = useRef<() => Promise<void>>(async () => {});
+  const runSerializedGoogleSyncRef = useRef<(tasksOnly?: boolean) => Promise<void>>(async () => {});
+  const gcalSyncPendingTasksOnlyRef = useRef<boolean>(false);
   const shiftPushTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
   const lastFocusGoogleSyncAtRef = useRef<number>(Date.now());
 
@@ -1003,8 +1004,8 @@ export const App: React.FC = () => {
       ) {
         if (gcalSyncTimerRef.current) clearTimeout(gcalSyncTimerRef.current);
         gcalSyncTimerRef.current = setTimeout(() => {
-          void runSerializedGoogleSyncRef.current();
-        }, 400);
+          void runSerializedGoogleSyncRef.current(true);
+        }, 300);
       }
     } catch {
       // オフライン時はローカル保存を維持
@@ -1023,9 +1024,11 @@ export const App: React.FC = () => {
     runSerializedCloudSyncRef.current = runSerializedCloudSync;
   }, [runSerializedCloudSync]);
 
-  const runSerializedGoogleSync = useCallback(async () => {
+  const runSerializedGoogleSync = useCallback(async (tasksOnly = false) => {
     if (gcalSyncInFlightRef.current) {
       gcalSyncPendingRef.current = true;
+      // 既にフル同期待ちでなければ tasksOnly を維持、フル同期が要求されたらフルに昇格
+      if (!tasksOnly) gcalSyncPendingTasksOnlyRef.current = false;
       return;
     }
 
@@ -1043,6 +1046,7 @@ export const App: React.FC = () => {
 
     gcalSyncInFlightRef.current = true;
     gcalSyncPendingRef.current = false;
+    gcalSyncPendingTasksOnlyRef.current = tasksOnly;
     beginSync();
 
     try {
@@ -1053,7 +1057,8 @@ export const App: React.FC = () => {
       const gcalRes = await syncWithGoogleCalendar(
         snapshotAtStart,
         currentGcalCfg,
-        activePartner
+        activePartner,
+        tasksOnly ? { tasksOnly: true } : undefined
       );
       const latestNow = latestStoreRef.current;
       const safeAfterGcal = mergeCalendarStores(latestNow, gcalRes.nextStore);
@@ -1156,8 +1161,10 @@ export const App: React.FC = () => {
       lastFocusGoogleSyncAtRef.current = Date.now();
       endSync();
       if (gcalSyncPendingRef.current) {
+        const nextTasksOnly = gcalSyncPendingTasksOnlyRef.current;
         gcalSyncPendingRef.current = false;
-        void runSerializedGoogleSync();
+        gcalSyncPendingTasksOnlyRef.current = false;
+        void runSerializedGoogleSync(nextTasksOnly);
       }
     }
   }, [
@@ -1217,7 +1224,8 @@ export const App: React.FC = () => {
     async (
       nextStore: CalendarDataStore,
       triggerAutoCloud = true,
-      triggerGoogleSync = false
+      triggerGoogleSync = false,
+      googleTasksOnly = false
     ) => {
       const stamped: CalendarDataStore = {
         ...nextStore,
@@ -1226,7 +1234,7 @@ export const App: React.FC = () => {
       setStore(stamped);
       await saveLocalStore(stamped, sessionPassword || undefined);
 
-      // 1. 予定・タスクの変更時のみGoogleカレンダー＆Googleタスク自動双方向同期（デバウンス＋直列化）
+      // 1. 予定・タスクの変更時のみGoogleカレンダー＆Googleタスク自動双方向同期（タスク系は200msで高速発火）
       const currentGcalCfg = loadGoogleCalendarSyncConfig(
         stamped.metadata?.googleCalendarSyncConfig || gcalSyncConfig
       );
@@ -1241,8 +1249,8 @@ export const App: React.FC = () => {
           clearTimeout(gcalSyncTimerRef.current);
         }
         gcalSyncTimerRef.current = setTimeout(() => {
-          void runSerializedGoogleSync();
-        }, 500);
+          void runSerializedGoogleSync(googleTasksOnly);
+        }, googleTasksOnly ? 200 : 450);
       }
 
       // 2. 夫婦共有クラウド（GitHub Gist/Repo）へデバウンス＆直列化して自動同期
@@ -1940,7 +1948,7 @@ export const App: React.FC = () => {
           },
         },
       };
-      void commitStore(nextStore, true, true);
+      void commitStore(nextStore, true, true, true);
       showToast(nextCompleted ? '✅ タスクを完了にしました！' : '⬜ タスクを未完了に戻しました');
     },
     [commitStore, showToast]
@@ -1971,7 +1979,7 @@ export const App: React.FC = () => {
           },
         },
       };
-      void commitStore(nextStore, true, true);
+      void commitStore(nextStore, true, true, Boolean(existing.isTask));
       showToast('予定を削除しました');
     },
     [commitStore, showToast]
@@ -2378,9 +2386,13 @@ export const App: React.FC = () => {
   );
 
   const handleTriggerGoogleCalendarSync = useCallback(
-    async (configOverride?: GoogleCalendarSyncConfig): Promise<string> => {
+    async (
+      configOverride?: GoogleCalendarSyncConfig,
+      tasksOnly = false
+    ): Promise<string> => {
       if (gcalSyncInFlightRef.current) {
         gcalSyncPendingRef.current = true;
+        if (!tasksOnly) gcalSyncPendingTasksOnlyRef.current = false;
         showToast('🔄 Google同期を実行中です。完了後に自動で最新化します');
         return '同期実行中';
       }
@@ -2396,7 +2408,12 @@ export const App: React.FC = () => {
         void saveLocalBackupSnapshot(snapshotAtStart, 'Google手動同期前', {
           minIntervalMs: 10 * 60 * 1000,
         });
-        const gcalRes = await syncWithGoogleCalendar(snapshotAtStart, cfg, activePartner);
+        const gcalRes = await syncWithGoogleCalendar(
+          snapshotAtStart,
+          cfg,
+          activePartner,
+          tasksOnly ? { tasksOnly: true } : undefined
+        );
         const safeAfterGcal = mergeCalendarStores(latestStoreRef.current, gcalRes.nextStore);
         const { finalStore: reconciledAfterGcal, hasInFlightLocalEdit } =
           reconcileInFlightLocalEdits(snapshotAtStart, latestStoreRef.current, safeAfterGcal);
@@ -3131,7 +3148,7 @@ export const App: React.FC = () => {
           onDeleteEvent={handleDeleteEvent}
           onToggleTaskComplete={handleToggleTaskComplete}
           onSyncGoogleTasks={() => {
-            void handleTriggerGoogleCalendarSync();
+            void handleTriggerGoogleCalendarSync(undefined, true);
           }}
           onOpenShoppingList={() => {
             setTaskManagerOpen(false);
@@ -3171,12 +3188,12 @@ export const App: React.FC = () => {
                 };
               }
             }
-            void commitStore({ ...curStore, events: nextEvents }, true, true);
+            void commitStore({ ...curStore, events: nextEvents }, true, true, true);
             showToast(`🧹 購入済み ${ids.length} 件を消去しました✨`);
           }}
           onToggleTaskComplete={handleToggleTaskComplete}
           onSyncGoogleTasks={() => {
-            void handleTriggerGoogleCalendarSync();
+            void handleTriggerGoogleCalendarSync(undefined, true);
           }}
           onOpenTaskManager={() => {
             setShoppingListOpen(false);

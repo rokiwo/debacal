@@ -649,6 +649,20 @@ function doPost(e) {
     }
 
     if (action === 'sync') {
+      // ⚡ 買い物リスト・タスク専用高速モード（カレンダー読込を丸ごとスキップして約1〜2秒で完了！）
+      if (body.tasksOnly) {
+        var fastTaskRes = syncGoogleTasks_(body);
+        return jsonResponse_({
+          ok: true,
+          tasksOnly: true,
+          pushedMapping: {},
+          remoteEvents: [],
+          tasksSupported: fastTaskRes.tasksSupported,
+          pushedTaskMapping: fastTaskRes.pushedTaskMapping,
+          remoteTasks: fastTaskRes.remoteTasks,
+          tasksError: fastTaskRes.tasksError || null
+        });
+      }
       var result = syncCalendarEvents_(body);
       if (result && result.ok && body.syncTasks) {
         var taskRes = syncGoogleTasks_(body);
@@ -680,11 +694,18 @@ function syncCalendarEvents_(payload) {
   var startRange = new Date(now.getFullYear(), now.getMonth(), now.getDate() - pastDays - 1, 0, 0, 0);
   var endRange = new Date(now.getFullYear(), now.getMonth(), now.getDate() + futureDays + 1, 23, 59, 59);
 
-  // 1. 期間内のGoogleカレンダー予定を一括取得してインデックス化（繰り返し予定は日付付きIDでも登録して正確な回を特定）
-  var existingEvents = cal.getEvents(startRange, endRange);
+  var deletions = Array.isArray(payload.deletions) ? payload.deletions : [];
+  var upserts = Array.isArray(payload.upserts) ? payload.upserts : [];
+  var hasCalWrites = deletions.length > 0 || upserts.length > 0;
   var calTz = cal.getTimeZone() || Session.getScriptTimeZone() || 'Asia/Tokyo';
   var byPairCalId = {};
   var byGoogleId = {};
+  var pushedMapping = {}; // { [paircalEventId]: googleEventId }
+
+  // ⚡ 書き込みがある時だけ事前取得（読み込み専用時は1回取得に削減して2倍高速化）
+  if (hasCalWrites) {
+  // 1. 期間内のGoogleカレンダー予定を一括取得してインデックス化（繰り返し予定は日付付きIDでも登録して正確な回を特定）
+  var existingEvents = cal.getEvents(startRange, endRange);
 
   for (var i = 0; i < existingEvents.length; i++) {
     var gev = existingEvents[i];
@@ -697,14 +718,13 @@ function syncCalendarEvents_(payload) {
         byGoogleId[gid + '__' + recDateStr] = gev;
       }
     } catch (ignore) {}
-    var pId = '';
-    try {
-      pId = gev.getTag('paircal_id') || '';
-    } catch (ignore) {}
+    var desc = gev.getDescription() || '';
+    var m = desc.match(/\\[PAIRCAL_ID:([^\\]]+)\\]/);
+    var pId = (m && m[1]) ? m[1] : '';
     if (!pId) {
-      var desc = gev.getDescription() || '';
-      var m = desc.match(/\\[PAIRCAL_ID:([^\\]]+)\\]/);
-      if (m && m[1]) pId = m[1];
+      try {
+        pId = gev.getTag('paircal_id') || '';
+      } catch (ignore) {}
     }
     if (pId) {
       byPairCalId[pId] = gev;
@@ -712,7 +732,6 @@ function syncCalendarEvents_(payload) {
   }
 
   // 2a. ペアカレ側で削除（またはプライベート化）された予定（deletions配列）をGoogleカレンダーから削除
-  var deletions = Array.isArray(payload.deletions) ? payload.deletions : [];
   for (var di = 0; di < deletions.length; di++) {
     var delItem = deletions[di];
     if (!delItem) continue;
@@ -743,9 +762,6 @@ function syncCalendarEvents_(payload) {
   }
 
   // 2b. ペアカレ側の変更（新規追加・更新・削除フラグ付き）をGoogleカレンダーへ反映
-  var upserts = Array.isArray(payload.upserts) ? payload.upserts : [];
-  var pushedMapping = {}; // { [paircalEventId]: googleEventId }
-
   for (var j = 0; j < upserts.length; j++) {
     var item = upserts[j];
     if (!item || !item.id || !item.date) continue;
@@ -883,23 +899,23 @@ function syncCalendarEvents_(payload) {
       pushedMapping[item.id] = targetEv.getId();
     }
   }
+  } // end if (hasCalWrites)
 
-  // 3. Googleカレンダー側の最新予定一覧を再取得してペアカレへ返す（Gemini等で追加された予定も含む！）
+  // 3. Googleカレンダー側の最新予定一覧を取得してペアカレへ返す（Gemini等で追加された予定も含む！）
   var refreshedEvents = cal.getEvents(startRange, endRange);
   var remoteList = [];
-  var tz = cal.getTimeZone() || Session.getScriptTimeZone() || 'Asia/Tokyo';
+  var tz = calTz;
 
   for (var k = 0; k < refreshedEvents.length; k++) {
     var ev = refreshedEvents[k];
     var rawGEventId = ev.getId();
-    var paircalId = '';
-    try {
-      paircalId = ev.getTag('paircal_id') || '';
-    } catch (ignore) {}
     var rawDesc = ev.getDescription() || '';
+    var match = rawDesc.match(/\\[PAIRCAL_ID:([^\\]]+)\\]/);
+    var paircalId = (match && match[1]) ? match[1] : '';
     if (!paircalId) {
-      var match = rawDesc.match(/\\[PAIRCAL_ID:([^\\]]+)\\]/);
-      if (match && match[1]) paircalId = match[1];
+      try {
+        paircalId = ev.getTag('paircal_id') || '';
+      } catch (ignore) {}
     }
 
     var cleanMemo = rawDesc
@@ -1165,8 +1181,9 @@ function syncGoogleTasks_(payload) {
       }
     }
 
-    // 3. Google Tasks 側の最新タスクリストを再取得してペアカレへ返す
-    var refreshed = fetchAllGoogleTasksMap_(taskLists);
+    // 3. Google Tasks 側の最新タスクリストを返却（書き込みゼロ時は再取得を省いて高速化）
+    var hasTaskWrites = taskDeletions.length > 0 || taskUpserts.length > 0;
+    var refreshed = hasTaskWrites ? fetchAllGoogleTasksMap_(taskLists) : state;
     var remoteTasks = [];
 
     for (var ri = 0; ri < refreshed.items.length; ri++) {
@@ -1938,7 +1955,8 @@ const calendarWriteCooldownUntil = new Map<string, number>();
 export async function syncWithGoogleCalendar(
   store: CalendarDataStore,
   config: GoogleCalendarSyncConfig,
-  activePartner: PartnerId
+  activePartner: PartnerId,
+  options?: { tasksOnly?: boolean }
 ): Promise<{
   nextStore: CalendarDataStore;
   importedCount: number;
@@ -1966,8 +1984,9 @@ export async function syncWithGoogleCalendar(
     throw new Error('Googleカレンダー同期用のGAS WebアプリURLが設定されていません。');
   }
 
-  const pastDays = config.syncRangePastDays ?? 30;
-  const futureDays = config.syncRangeFutureDays ?? 120;
+  const isTasksOnlyMode = Boolean(options?.tasksOnly);
+  const pastDays = Math.min(config.syncRangePastDays ?? 30, 30);
+  const futureDays = Math.min(config.syncRangeFutureDays ?? 90, 90);
   const now = new Date();
   const syncStartedIso = now.toISOString();
   const minDateObj = new Date(now.getTime() - pastDays * 86400000);
@@ -2026,7 +2045,7 @@ export async function syncWithGoogleCalendar(
     });
   }
 
-  if (hasSharedCal && config.sharedCalendarId?.trim()) {
+  if (!isTasksOnlyMode && hasSharedCal && config.sharedCalendarId?.trim()) {
     targets.push({
       key: 'shared',
       gasUrl: urlA || urlB,
@@ -2035,6 +2054,17 @@ export async function syncWithGoogleCalendar(
       defaultCreator: activePartner,
       syncTasks: false,
     });
+  }
+
+  const activeTargets = isTasksOnlyMode ? targets.filter((t) => t.syncTasks) : targets;
+  if (activeTargets.length === 0) {
+    return {
+      nextStore: store,
+      importedCount: 0,
+      updatedCount: 0,
+      pushedCount: 0,
+      statusMessage: 'Googleタスク同期対象が未設定です',
+    };
   }
 
   const nextEvents: Record<string, ScheduleEvent> = { ...store.events };
@@ -2231,9 +2261,11 @@ export async function syncWithGoogleCalendar(
 
   // ⚡ 高速化：各ターゲット（ゆうと・さや・共有）の送信ペイロードを先に組み立て、
   // GAS通信をすべて並列（Promise.all）＆1往復で実行する（従来比 2〜4倍高速化）
-  const preparedTargets = targets.map((target) => {
-    // 1a. Googleカレンダーから削除すべき予定（削除済み または プライベート変更・別カテゴリ化等で対象外になった既存紐付け予定）
-    const eventDeletions = Object.values(nextEvents)
+  const preparedTargets = activeTargets.map((target) => {
+    // 1a. Googleカレンダーから削除すべき予定（tasksOnlyモード時はカレンダー操作を完全スキップして1〜2秒で完了）
+    const eventDeletions = isTasksOnlyMode
+      ? []
+      : Object.values(nextEvents)
       .filter((ev) => {
         if (!ev || !ev.date) return false;
         const existingGId = ev.googleEventIds?.[target.key] || (target.key === 'partnerA' ? ev.googleEventId : undefined);
@@ -2253,7 +2285,9 @@ export async function syncWithGoogleCalendar(
 
     // 1a-shift. Googleカレンダーから削除すべきシフト（削除済み または シフト同期ON時に別設定で対象外になった既同期シフト）
     // ※syncShifts: false のときはユーザーのGoogleカレンダー予定を絶対に誤削除しない
-    const shiftDeletions = Object.values(nextShifts)
+    const shiftDeletions = isTasksOnlyMode
+      ? []
+      : Object.values(nextShifts)
       .filter((s) => {
         if (!s || !s.date) return false;
         const existingGId = s.googleEventIds?.[target.key];
@@ -2273,7 +2307,9 @@ export async function syncWithGoogleCalendar(
     const deletions = [...eventDeletions, ...shiftDeletions];
 
     // 1b. このターゲットに送信（追加・更新）すべきペアカレ予定を抽出
-    const eventUpserts = Object.values(nextEvents)
+    const eventUpserts = isTasksOnlyMode
+      ? []
+      : Object.values(nextEvents)
       .filter((ev) => {
         if (!ev || !ev.date || ev.deletedAt) return false;
         const inRange = ev.date >= minDateStr && ev.date <= maxDateStr;
@@ -2302,7 +2338,9 @@ export async function syncWithGoogleCalendar(
       }));
 
     // 1b-shift. このターゲットに送信（追加・更新）すべきペアカレシフトを抽出
-    const shiftUpserts = Object.values(nextShifts)
+    const shiftUpserts = isTasksOnlyMode
+      ? []
+      : Object.values(nextShifts)
       .filter((s) => {
         if (!s || !s.date || s.deletedAt) return false;
         const inRange = s.date >= minDateStr && s.date <= maxDateStr;
@@ -2387,7 +2425,7 @@ export async function syncWithGoogleCalendar(
   const fetchedResults = await Promise.all(
     preparedTargets.map(async (item) => {
       try {
-        const postToGas = async (payloadObj: Record<string, unknown>, timeoutMs = 15_000) => {
+        const postToGas = async (payloadObj: Record<string, unknown>, timeoutMs = 25_000) => {
           const reqController = typeof AbortController !== 'undefined' ? new AbortController() : null;
           const reqTimeoutId = reqController
             ? globalThis.setTimeout(() => reqController.abort(), timeoutMs)
@@ -2413,6 +2451,41 @@ export async function syncWithGoogleCalendar(
             if (reqTimeoutId !== null) globalThis.clearTimeout(reqTimeoutId);
           }
         };
+
+        // ⚡ 買い物・タスク専用高速モード（新GASなら約1〜2秒、旧GASでも20秒タイムアウトで確実に完了）
+        if (isTasksOnlyMode) {
+          const fastAttempt = await postToGas(
+            {
+              action: 'sync',
+              calendarId: item.target.calendarId,
+              pastDays: 7,
+              futureDays: 7,
+              syncTasks: true,
+              tasksOnly: true,
+              upserts: [],
+              deletions: [],
+              taskUpserts: item.taskUpserts,
+              taskDeletions: item.taskDeletions,
+            },
+            20_000
+          );
+          if (fastAttempt.error || !fastAttempt.data) {
+            return {
+              ...item,
+              data: null as GasSyncResponse | null,
+              error: fastAttempt.error || new Error('Googleタスク同期中にエラーが発生しました'),
+              calendarFallback: false,
+            };
+          }
+          return {
+            ...item,
+            upserts: [],
+            deletions: [],
+            data: fastAttempt.data,
+            error: null as Error | null,
+            calendarFallback: false,
+          };
+        }
 
         // 1回の同期で送るカレンダー予定・シフトは最大12件に制限しつつ、
         // 「今入力・更新した最新アイテム（updatedAtが新しい順）」を最優先で先頭に並べて即Google反映させる！
@@ -2448,7 +2521,7 @@ export async function syncWithGoogleCalendar(
             taskUpserts: item.taskUpserts,
             taskDeletions: item.taskDeletions,
           },
-          12_000
+          25_000
         );
 
         // 旧GASで「終日 ⇔ 時間指定」更新時に「終日の予定ではありません。」で落ちた場合、
@@ -2484,26 +2557,27 @@ export async function syncWithGoogleCalendar(
               taskUpserts: item.taskUpserts,
               taskDeletions: item.taskDeletions,
             },
-            12_000
+            25_000
           );
         }
 
-        // それでもカレンダー側がエラーになる場合でも、Google ToDo同期だけは絶対に止めないフォールバック（8秒上限＋3分間クールダウン）
+        // それでもカレンダー側がエラーになる場合でも、Google ToDo同期だけは絶対に止めないフォールバック（tasksOnly優先＋3分間クールダウン）
         if (attempt.error && item.target.syncTasks && (batchUpserts.length > 0 || batchDeletions.length > 0)) {
           calendarWriteCooldownUntil.set(cooldownKey, Date.now() + 3 * 60 * 1000);
           const tasksOnly = await postToGas(
             {
               action: 'sync',
               calendarId: item.target.calendarId,
-              pastDays,
-              futureDays,
+              pastDays: 7,
+              futureDays: 7,
               syncTasks: true,
+              tasksOnly: true,
               upserts: [],
               deletions: [],
               taskUpserts: item.taskUpserts,
               taskDeletions: item.taskDeletions,
             },
-            8_000
+            15_000
           );
           if (!tasksOnly.error && tasksOnly.data) {
             return {
@@ -2655,8 +2729,8 @@ export async function syncWithGoogleCalendar(
       }
     }
 
-    // 3. Googleカレンダー側にある予定（Geminiから登録された予定やGoogleカレンダー直接入力分を含む）をペアカレへ取り込み・更新
-    const remoteEvents = data.remoteEvents || data.events || [];
+    // 3. Googleカレンダー側にある予定をペアカレへ取り込み・更新（tasksOnly高速モード時はスキップ）
+    const remoteEvents = isTasksOnlyMode ? [] : data.remoteEvents || data.events || [];
     for (const rem of remoteEvents) {
       if (!rem.googleEventId || !rem.date) continue;
       seenGoogleIdsInRemote.add(rem.googleEventId);
@@ -3035,9 +3109,10 @@ export async function syncWithGoogleCalendar(
       }
     }
 
-    // 4. Googleカレンダー側で削除された予定を検知してペアカレ側も論理削除する（双方向削除同期：境界日除外＋大量誤削除ガード）
+    // 4. Googleカレンダー側で削除された予定を検知してペアカレ側も論理削除する（tasksOnly高速モード時はスキップ）
     let totalSyncedInRange = 0;
     const calDeleteCandidates: string[] = [];
+    if (!isTasksOnlyMode && !calendarFallback) {
     for (const [evId, localEv] of Object.entries(nextEvents)) {
       if (!localEv || localEv.deletedAt) continue;
       if (localEv.date <= minDateStr || localEv.date >= maxDateStr) continue;
@@ -3048,6 +3123,7 @@ export async function syncWithGoogleCalendar(
       if (!seenGoogleIdsInRemote.has(syncedGId) && !mapping[evId]) {
         calDeleteCandidates.push(evId);
       }
+    }
     }
     const abortCalMassDelete =
       calDeleteCandidates.length >= 5 &&
@@ -3549,7 +3625,8 @@ export async function syncWithGoogleCalendar(
   const nowIso = new Date().toISOString();
   const updatedGcalConfig: GoogleCalendarSyncConfig = {
     ...config,
-    lastGoogleSyncedAt: allTargetsSucceeded ? syncStartedIso : config.lastGoogleSyncedAt,
+    lastGoogleSyncedAt:
+      !isTasksOnlyMode && allTargetsSucceeded ? syncStartedIso : config.lastGoogleSyncedAt,
     updatedAt: nowIso,
   };
   saveGoogleCalendarSyncConfig(updatedGcalConfig);
