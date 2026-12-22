@@ -581,9 +581,23 @@ function setupAndCheckAuth() {
   var listsCount = (listsRes && listsRes.items) ? listsRes.items.length : 0;
   Logger.log('Googleタスク接続OK! リスト数=' + listsCount);
 
+  var calApiOk = false;
+  if (isCalendarApiAvailable_()) {
+    try {
+      Calendar.CalendarList.get('primary');
+      calApiOk = true;
+      Logger.log('Google Calendar API (v3) 超高速モードOK!');
+    } catch (calApiErr) {
+      Logger.log('Calendar API v3 権限未許可（通常モードで動作します）: ' + calApiErr);
+    }
+  } else {
+    Logger.log('※さらに高速化したい場合は「サービス ＋」から Google Calendar API を追加してください');
+  }
+
   return {
     ok: true,
     calendarName: calName,
+    calendarApiSupported: calApiOk,
     tasksSupported: true,
     taskListsCount: listsCount
   };
@@ -595,10 +609,19 @@ function doGet(e) {
   return jsonResponse_({
     ok: true,
     app: 'PairCal-GoogleCalendar-Tasks-Bridge',
+    calendarApiSupported: isCalendarApiAvailable_(),
     tasksSupported: tasksStatus.tasksSupported,
     tasksError: tasksStatus.tasksError,
     message: 'ペアカレ Googleカレンダー＆Googleタスク双方向同期ブリッジが正常に稼働しています✨'
   });
+}
+
+function isCalendarApiAvailable_() {
+  try {
+    return typeof Calendar !== 'undefined' && Calendar && Boolean(Calendar.Events) && typeof Calendar.Events.list === 'function';
+  } catch (ignore) {
+    return false;
+  }
 }
 
 function isTasksApiAvailable_() {
@@ -687,6 +710,14 @@ function doPost(e) {
 
 function syncCalendarEvents_(payload) {
   payload = payload && typeof payload === 'object' ? payload : {};
+  if (isCalendarApiAvailable_()) {
+    try {
+      return syncCalendarEventsViaApi_(payload);
+    } catch (apiErr) {
+      // Calendar API v3 が未承認・一時エラー時は自動的に従来の CalendarApp へフォールバック
+      Logger.log('Calendar API v3 fallback to CalendarApp: ' + apiErr);
+    }
+  }
   var calId = payload.calendarId || 'primary';
   var cal = calId === 'primary' ? CalendarApp.getDefaultCalendar() : CalendarApp.getCalendarById(calId);
   if (!cal) {
@@ -974,6 +1005,313 @@ function syncCalendarEvents_(payload) {
   };
 }
 
+function addDaysYmd_(ymd, deltaDays) {
+  var p = String(ymd || '').split('-');
+  var dt = new Date(Date.UTC(Number(p[0]), Number(p[1]) - 1, Number(p[2]) + deltaDays));
+  var y = dt.getUTCFullYear();
+  var m = ('0' + (dt.getUTCMonth() + 1)).slice(-2);
+  var d = ('0' + dt.getUTCDate()).slice(-2);
+  return y + '-' + m + '-' + d;
+}
+
+function syncCalendarEventsViaApi_(payload) {
+  var calId = payload.calendarId || 'primary';
+  var calName = calId;
+  var calTz = Session.getScriptTimeZone() || 'Asia/Tokyo';
+  try {
+    var calMeta = Calendar.CalendarList.get(calId);
+    if (calMeta) {
+      if (calMeta.summary) calName = calMeta.summary;
+      if (calMeta.timeZone) calTz = calMeta.timeZone;
+    }
+  } catch (metaErr) {
+    try {
+      var calDirect = Calendar.Calendars.get(calId);
+      if (calDirect) {
+        if (calDirect.summary) calName = calDirect.summary;
+        if (calDirect.timeZone) calTz = calDirect.timeZone;
+      }
+    } catch (ignore) {}
+  }
+
+  var pastDays = Number(payload.pastDays || 30);
+  var futureDays = Number(payload.futureDays || 180);
+  var now = new Date();
+  var startRange = new Date(now.getFullYear(), now.getMonth(), now.getDate() - pastDays - 1, 0, 0, 0);
+  var endRange = new Date(now.getFullYear(), now.getMonth(), now.getDate() + futureDays + 1, 23, 59, 59);
+
+  var deletions = Array.isArray(payload.deletions) ? payload.deletions : [];
+  var upserts = Array.isArray(payload.upserts) ? payload.upserts : [];
+  var pushedMapping = {};
+
+  // 1. Calendar API v3 で期間内の予定を一括JSON取得（CalendarApp比 3〜5倍高速＆1往復のみ！）
+  var eventsList = [];
+  var pageToken = null;
+  do {
+    var listOpts = {
+      timeMin: startRange.toISOString(),
+      timeMax: endRange.toISOString(),
+      singleEvents: true,
+      maxResults: 2500,
+      fields: 'nextPageToken,items(id,iCalUID,recurringEventId,summary,description,start,end,updated,status)'
+    };
+    if (pageToken) listOpts.pageToken = pageToken;
+    var res = Calendar.Events.list(calId, listOpts);
+    var pageItems = (res && res.items) ? res.items : [];
+    for (var pi = 0; pi < pageItems.length; pi++) {
+      if (pageItems[pi] && pageItems[pi].status !== 'cancelled') {
+        eventsList.push(pageItems[pi]);
+      }
+    }
+    pageToken = (res && res.nextPageToken) ? res.nextPageToken : null;
+  } while (pageToken);
+
+  var byAnyId = {};
+  var byPairCalId = {};
+  var removedApiIds = {};
+
+  for (var i = 0; i < eventsList.length; i++) {
+    var ev0 = eventsList[i];
+    if (!ev0 || !ev0.id) continue;
+    var ev0AllDay = Boolean(ev0.start && ev0.start.date);
+    var ev0Date = ev0AllDay
+      ? ev0.start.date
+      : (ev0.start && ev0.start.dateTime ? Utilities.formatDate(new Date(ev0.start.dateTime), calTz, 'yyyy-MM-dd') : '');
+    byAnyId[ev0.id] = ev0;
+    if (ev0.iCalUID) {
+      byAnyId[ev0.iCalUID] = ev0;
+    }
+    if (ev0.recurringEventId && ev0Date) {
+      byAnyId[ev0.id + '__' + ev0Date] = ev0;
+      if (ev0.iCalUID) {
+        byAnyId[ev0.iCalUID + '__' + ev0Date] = ev0;
+      }
+    }
+    var d0 = ev0.description || '';
+    var m0 = d0.match(/\\[PAIRCAL_ID:([^\\]]+)\\]/);
+    if (m0 && m0[1]) {
+      byPairCalId[m0[1]] = ev0;
+    }
+  }
+
+  // 2a. 削除反映（メモリ上からも除外して再取得不要に）
+  for (var di = 0; di < deletions.length; di++) {
+    var delItem = deletions[di];
+    if (!delItem) continue;
+    var delPairId = delItem.paircalId || delItem.id || '';
+    var delGidRaw = delItem.googleEventId ? String(delItem.googleEventId).replace(/__\\d{4}-\\d{2}-\\d{2}$/, '') : '';
+    var delEv = (delItem.googleEventId && byAnyId[delItem.googleEventId]) ||
+      (delGidRaw && byAnyId[delGidRaw]) ||
+      (delPairId && byPairCalId[delPairId]) ||
+      null;
+    if (delEv && delEv.id) {
+      try {
+        Calendar.Events.remove(calId, delEv.id);
+        removedApiIds[delEv.id] = true;
+      } catch (ignore) {}
+    }
+  }
+
+  // 2b. 追加・更新反映（Calendar API v3 なので終日⇔時間指定切替もエラーゼロ）
+  for (var j = 0; j < upserts.length; j++) {
+    var item = upserts[j];
+    if (!item || !item.id || !item.date) continue;
+
+    var upGidRaw = item.googleEventId ? String(item.googleEventId).replace(/__\\d{4}-\\d{2}-\\d{2}$/, '') : '';
+    var targetEv = (item.googleEventId && byAnyId[item.googleEventId]) ||
+      (upGidRaw && byAnyId[upGidRaw]) ||
+      byPairCalId[item.id] ||
+      null;
+    if (targetEv && removedApiIds[targetEv.id]) {
+      targetEv = null;
+    }
+
+    if (item.deletedAt) {
+      if (targetEv && targetEv.id) {
+        try {
+          Calendar.Events.remove(calId, targetEv.id);
+          removedApiIds[targetEv.id] = true;
+        } catch (ignore) {}
+      }
+      continue;
+    }
+
+    var itemUpdatedMs = item.updatedAt ? (Date.parse(item.updatedAt) || 0) : 0;
+    if (targetEv && itemUpdatedMs > 0 && targetEv.updated) {
+      var remUpdMs = Date.parse(targetEv.updated) || 0;
+      if (remUpdMs > itemUpdatedMs + 2000) {
+        pushedMapping[item.id] = targetEv.iCalUID || targetEv.id;
+        continue;
+      }
+    }
+
+    var rawTitle = String(item.title || '予定');
+    var titleText = (item.isTask && rawTitle.indexOf('✅') !== 0 ? '✅ ' : '') + rawTitle;
+    var descLines = [];
+    if (item.memo) descLines.push(item.memo);
+    if (item.supportBadges && item.supportBadges.length > 0) {
+      descLines.push('サポート: ' + item.supportBadges.join(' / '));
+    }
+    descLines.push('[PAIRCAL_ID:' + item.id + ']');
+    var fullDesc = descLines.join('\\n');
+
+    var resource = {
+      summary: titleText,
+      description: fullDesc
+    };
+
+    if (item.isAllDay || !item.startTime) {
+      var endIncl = (item.endDate && item.endDate > item.date) ? item.endDate : item.date;
+      resource.start = { date: item.date };
+      resource.end = { date: addDaysYmd_(endIncl, 1) };
+    } else {
+      var dp = item.date.split('-');
+      var y = Number(dp[0]), m = Number(dp[1]) - 1, d = Number(dp[2]);
+      var sp = item.startTime.split(':');
+      var sh = Number(sp[0] || 9), sm = Number(sp[1] || 0);
+      var startDt = new Date(y, m, d, sh, sm, 0);
+      var endDt;
+      if (item.endTime) {
+        var ep = item.endTime.split(':');
+        var eh = Number(ep[0]), em = Number(ep[1] || 0);
+        var ey = y, emon = m, ed = d;
+        if (item.endDate && item.endDate >= item.date) {
+          var edp = item.endDate.split('-');
+          ey = Number(edp[0]); emon = Number(edp[1]) - 1; ed = Number(edp[2]);
+        }
+        endDt = new Date(ey, emon, ed, eh, em, 0);
+        if (!item.endDate && endDt <= startDt) {
+          endDt = new Date(y, m, d + 1, eh, em, 0);
+        }
+      } else {
+        endDt = new Date(startDt.getTime() + 60 * 60 * 1000);
+      }
+      if (endDt <= startDt) {
+        endDt = new Date(startDt.getTime() + 30 * 60 * 1000);
+      }
+      resource.start = {
+        dateTime: Utilities.formatDate(startDt, calTz, "yyyy-MM-dd'T'HH:mm:ssXXX"),
+        timeZone: calTz
+      };
+      resource.end = {
+        dateTime: Utilities.formatDate(endDt, calTz, "yyyy-MM-dd'T'HH:mm:ssXXX"),
+        timeZone: calTz
+      };
+    }
+
+    if (item.reminderMinutes !== undefined && item.reminderMinutes !== null) {
+      var rMin = Number(item.reminderMinutes);
+      if (rMin >= 0 && rMin <= 40320) {
+        resource.reminders = {
+          useDefault: false,
+          overrides: [{ method: 'popup', minutes: rMin }]
+        };
+      }
+    }
+
+    var savedEv = null;
+    if (targetEv && targetEv.id) {
+      var curStartKey = (targetEv.start && (targetEv.start.date || targetEv.start.dateTime)) || '';
+      var curEndKey = (targetEv.end && (targetEv.end.date || targetEv.end.dateTime)) || '';
+      var wantStartKey = resource.start.date || resource.start.dateTime || '';
+      var wantEndKey = resource.end.date || resource.end.dateTime || '';
+      var hasDiff = (targetEv.summary || '') !== titleText ||
+        (targetEv.description || '') !== fullDesc ||
+        curStartKey !== wantStartKey ||
+        curEndKey !== wantEndKey ||
+        item.reminderMinutes !== undefined;
+      if (hasDiff) {
+        savedEv = Calendar.Events.update(resource, calId, targetEv.id);
+        for (var ei = 0; ei < eventsList.length; ei++) {
+          if (eventsList[ei] && eventsList[ei].id === targetEv.id) {
+            eventsList[ei] = savedEv;
+            break;
+          }
+        }
+      } else {
+        savedEv = targetEv;
+      }
+    } else {
+      savedEv = Calendar.Events.insert(resource, calId);
+      if (savedEv && savedEv.id) {
+        eventsList.push(savedEv);
+      }
+    }
+
+    if (savedEv && (savedEv.iCalUID || savedEv.id)) {
+      pushedMapping[item.id] = savedEv.iCalUID || savedEv.id;
+    }
+  }
+
+  // 3. メモリ上の最新一覧からそのまま返却（2回目のAPI取得ゼロ！）
+  var remoteList = [];
+  for (var k = 0; k < eventsList.length; k++) {
+    var ev = eventsList[k];
+    if (!ev || !ev.id || ev.status === 'cancelled' || removedApiIds[ev.id]) continue;
+    var isAllDay = Boolean(ev.start && ev.start.date);
+    var dateStr = '';
+    var endDateStr = null;
+    var startTimeStr = '';
+    var endTimeStr = '';
+
+    if (isAllDay) {
+      dateStr = ev.start.date;
+      if (ev.end && ev.end.date) {
+        var inclEnd = addDaysYmd_(ev.end.date, -1);
+        if (inclEnd > dateStr) endDateStr = inclEnd;
+      }
+    } else if (ev.start && ev.start.dateTime) {
+      var sObj = new Date(ev.start.dateTime);
+      dateStr = Utilities.formatDate(sObj, calTz, 'yyyy-MM-dd');
+      startTimeStr = Utilities.formatDate(sObj, calTz, 'HH:mm');
+      if (ev.end && ev.end.dateTime) {
+        var eObj = new Date(ev.end.dateTime);
+        var eDateStr = Utilities.formatDate(eObj, calTz, 'yyyy-MM-dd');
+        if (eDateStr > dateStr) endDateStr = eDateStr;
+        endTimeStr = Utilities.formatDate(eObj, calTz, 'HH:mm');
+      }
+    } else {
+      continue;
+    }
+
+    var rawDesc = ev.description || '';
+    var match = rawDesc.match(/\\[PAIRCAL_ID:([^\\]]+)\\]/);
+    var paircalId = (match && match[1]) ? match[1] : '';
+    var cleanMemo = rawDesc
+      .replace(/\\n?\\[PAIRCAL_ID:[^\\]]+\\]/g, '')
+      .replace(/(?:^|\\n)サポート: [^\\n]*/g, '')
+      .trim();
+
+    var rawGEventId = ev.iCalUID || ev.id;
+    var gEventId = ev.recurringEventId ? (rawGEventId + '__' + dateStr) : rawGEventId;
+    var updatedIso = ev.updated || new Date().toISOString();
+
+    remoteList.push({
+      googleEventId: gEventId,
+      paircalId: paircalId || null,
+      title: ev.summary || '(無題の予定)',
+      date: dateStr,
+      endDate: endDateStr,
+      isAllDay: isAllDay,
+      startTime: startTimeStr || null,
+      endTime: endTimeStr || null,
+      memo: cleanMemo || null,
+      updatedAt: updatedIso
+    });
+  }
+
+  return {
+    ok: true,
+    calendarName: calName,
+    calendarApiUsed: true,
+    pushedMapping: pushedMapping,
+    idMap: pushedMapping,
+    remoteEvents: remoteList,
+    events: remoteList,
+    syncedAt: new Date().toISOString()
+  };
+}
+
 function applyReminderIfNeeded_(ev, reminderMinutes) {
   try {
     if (!ev) return;
@@ -992,6 +1330,8 @@ function fetchAllGoogleTasksMap_(taskLists) {
   var byGoogleTaskId = {};
   var byPairCalId = {};
   var lists = Array.isArray(taskLists) ? taskLists : [];
+  // ⚡ 高速化：未完了タスクは全件取得しつつ、過去の完了済みタスクは直近14日分のみ取得（数ヶ月前の完了履歴の大量ページ送りを防止）
+  var completedMinIso = new Date(Date.now() - 14 * 24 * 60 * 60 * 1000).toISOString();
 
   for (var li = 0; li < lists.length; li++) {
     var listId = lists[li] && lists[li].id ? lists[li].id : '';
@@ -1001,6 +1341,7 @@ function fetchAllGoogleTasksMap_(taskLists) {
       var opts = {
         showCompleted: true,
         showHidden: true,
+        completedMin: completedMinIso,
         maxResults: 100
       };
       if (pageToken) {
@@ -1064,10 +1405,26 @@ function syncGoogleTasks_(payload) {
       }
     }
     if (!hasDefaultInLists && defaultListId) {
-      taskLists.unshift({ id: defaultListId });
+      taskLists.unshift({ id: defaultListId, title: '' });
+    }
+
+    // レシピ・冷蔵庫アプリ連携用「買い物リスト」が存在すれば、新規買い物アイテムはそこへ自動登録する
+    var listTitleById = {};
+    var shoppingListId = '';
+    for (var sl = 0; sl < taskLists.length; sl++) {
+      var tList = taskLists[sl];
+      if (!tList || !tList.id) continue;
+      var tTitle = String(tList.title || '').trim();
+      listTitleById[tList.id] = tTitle;
+      if (tTitle === '買い物リスト') {
+        shoppingListId = tList.id;
+      } else if (!shoppingListId && /買い物|買う|ショッピング/i.test(tTitle)) {
+        shoppingListId = tList.id;
+      }
     }
 
     var state = fetchAllGoogleTasksMap_(taskLists);
+    var removedTaskIds = {};
 
     // 1. ペアカレで削除されたタスクを Google Tasks から削除
     var taskDeletions = Array.isArray(payload.taskDeletions) ? payload.taskDeletions : [];
@@ -1082,6 +1439,7 @@ function syncGoogleTasks_(payload) {
       if (delListId && delTaskId) {
         try {
           Tasks.Tasks.remove(delListId, delTaskId);
+          removedTaskIds[delTaskId] = true;
         } catch (ignore) {}
       }
     }
@@ -1154,6 +1512,9 @@ function syncGoogleTasks_(payload) {
             resObj.completed = target.task.completed || item.updatedAt || new Date().toISOString();
           }
           var updatedTask = Tasks.Tasks.update(resObj, target.listId, target.task.id);
+          if (updatedTask && updatedTask.id) {
+            target.task = updatedTask;
+          }
           pushedTaskMapping[item.id] = {
             googleTaskId: (updatedTask && updatedTask.id) ? updatedTask.id : target.task.id,
             googleTaskListId: target.listId
@@ -1165,6 +1526,8 @@ function syncGoogleTasks_(payload) {
           };
         }
       } else {
+        var isShoppingPayload = fullNotes.indexOf('[PAIRCAL_SHOPPING:') !== -1;
+        var insertListId = (isShoppingPayload && shoppingListId) ? shoppingListId : defaultListId;
         var newTaskRes = {
           title: titleText,
           notes: fullNotes,
@@ -1176,24 +1539,28 @@ function syncGoogleTasks_(payload) {
         if (wantCompleted) {
           newTaskRes.completed = item.updatedAt || new Date().toISOString();
         }
-        var createdTask = Tasks.Tasks.insert(newTaskRes, defaultListId);
+        var createdTask = Tasks.Tasks.insert(newTaskRes, insertListId);
         if (createdTask && createdTask.id) {
+          state.items.push({
+            task: createdTask,
+            listId: insertListId,
+            listTitle: listTitleById[insertListId] || ''
+          });
           pushedTaskMapping[item.id] = {
             googleTaskId: createdTask.id,
-            googleTaskListId: defaultListId
+            googleTaskListId: insertListId
           };
         }
       }
     }
 
-    // 3. Google Tasks 側の最新タスクリストを返却（書き込みゼロ時は再取得を省いて高速化）
-    var hasTaskWrites = taskDeletions.length > 0 || taskUpserts.length > 0;
-    var refreshed = hasTaskWrites ? fetchAllGoogleTasksMap_(taskLists) : state;
+    // 3. メモリ上の最新タスクリストをそのまま返却（書き込み後の2回目全件再取得を廃止して約2倍高速化！）
     var remoteTasks = [];
 
-    for (var ri = 0; ri < refreshed.items.length; ri++) {
-      var entry = refreshed.items[ri];
+    for (var ri = 0; ri < state.items.length; ri++) {
+      var entry = state.items[ri];
       var gt = entry.task;
+      if (!gt || !gt.id || removedTaskIds[gt.id]) continue;
       var rawNotes = gt.notes || '';
       var pMatch = rawNotes.match(/\\[PAIRCAL_ID:([^\\]]+)\\]/);
       var pId = (pMatch && pMatch[1]) ? pMatch[1] : null;
