@@ -1330,8 +1330,8 @@ function fetchAllGoogleTasksMap_(taskLists) {
   var byGoogleTaskId = {};
   var byPairCalId = {};
   var lists = Array.isArray(taskLists) ? taskLists : [];
-  // ⚡ 高速化：未完了タスクは全件取得しつつ、過去の完了済みタスクは直近14日分のみ取得（数ヶ月前の完了履歴の大量ページ送りを防止）
-  var completedMinIso = new Date(Date.now() - 14 * 24 * 60 * 60 * 1000).toISOString();
+  // ⚡ 高速化：未完了タスクは全件取得しつつ、過去の完了済みタスクは直近3日分のみ取得（過去の完了履歴の大量ページ送りを防止）
+  var completedMinIso = new Date(Date.now() - 3 * 24 * 60 * 60 * 1000).toISOString();
 
   for (var li = 0; li < lists.length; li++) {
     var listId = lists[li] && lists[li].id ? lists[li].id : '';
@@ -2492,7 +2492,6 @@ export async function syncWithGoogleCalendar(
     const partner = store.metadata.partners[shift.partnerId];
     const baseLabel =
       shift.customLabel || stamp?.label || (shift.isHolidayWork ? '休日出勤' : 'シフト');
-    const icon = stamp?.icon || '';
     const extraParts: string[] = [];
     const otMin = getShiftOvertimeMinutes(shift);
     const holMin = getShiftHolidayWorkMinutes(shift);
@@ -2502,9 +2501,7 @@ export async function syncWithGoogleCalendar(
     const extraSuffix = extraParts.length > 0 ? ` (${extraParts.join('/')})` : '';
 
     const includePartnerName = targetKey === 'shared' || targetKey !== shift.partnerId;
-    const prefix = includePartnerName
-      ? `${partner.avatar}${partner.name}: ${icon}`
-      : `${partner.avatar}${icon}`;
+    const prefix = includePartnerName ? `${partner.name}: ` : '';
     const title = `${prefix}${baseLabel}${extraSuffix}`.trim();
 
     const startTime = shift.startTime || stamp?.startTime || undefined;
@@ -3345,12 +3342,12 @@ export async function syncWithGoogleCalendar(
         continue;
       }
 
-      // すでにペアカレが作成したシフト出力用イベント（🐻ゆうと: ... / 🐰さや: ... 等）のみスキップ
+      // すでにペアカレが作成したシフト出力用イベント（ゆうと: 日勤 / 🐻ゆうと: ... 等）のみスキップ
       if (rem.title) {
         const pAName = (store.metadata?.partners?.partnerA?.name || 'ゆうと').replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
         const pBName = (store.metadata?.partners?.partnerB?.name || 'さや').replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
         const exportedShiftPrefix = new RegExp(
-          `^[🐻🐰🐱🐶🦊🐼🐨🦁🐥🐧🧑👩🤵👰]\\s*(?:${pAName}|${pBName}|夫|妻)\\s*[:：]`,
+          `^(?:[🐻🐰🐱🐶🦊🐼🐨🦁🐥🐧🧑👩🤵👰]\\s*)?(?:${pAName}|${pBName}|夫|妻)\\s*[:：]`,
           'u'
         );
         if (exportedShiftPrefix.test(rem.title)) {
