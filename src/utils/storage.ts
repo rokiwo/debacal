@@ -592,6 +592,10 @@ export function mergeCalendarStores(
       partnerBGasUrl: primaryGcal.partnerBGasUrl ?? secondaryGcal.partnerBGasUrl,
       partnerBCalendarId: primaryGcal.partnerBCalendarId ?? secondaryGcal.partnerBCalendarId,
       sharedCalendarId: primaryGcal.sharedCalendarId ?? secondaryGcal.sharedCalendarId,
+      partnerAShiftSyncDirection:
+        primaryGcal.partnerAShiftSyncDirection ?? secondaryGcal.partnerAShiftSyncDirection,
+      partnerBShiftSyncDirection:
+        primaryGcal.partnerBShiftSyncDirection ?? secondaryGcal.partnerBShiftSyncDirection,
     };
   }
 

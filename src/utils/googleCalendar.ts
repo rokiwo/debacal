@@ -2087,10 +2087,23 @@ export async function syncWithGoogleCalendar(
       pid === 'partnerA'
         ? config.partnerAShiftSyncDirection
         : config.partnerBShiftSyncDirection;
-    if (explicit === 'off' || explicit === 'fromGoogle' || explicit === 'toGoogle') {
+    if (
+      explicit === 'off' ||
+      explicit === 'fromGoogle' ||
+      explicit === 'toGoogle' ||
+      explicit === 'both'
+    ) {
       return explicit;
     }
-    return config.syncShifts === false ? 'fromGoogle' : 'toGoogle';
+    return config.syncShifts === false ? 'fromGoogle' : 'both';
+  };
+  const canPullShift = (pid: PartnerId): boolean => {
+    const d = getShiftSyncDir(pid);
+    return d === 'fromGoogle' || d === 'both';
+  };
+  const canPushShift = (pid: PartnerId): boolean => {
+    const d = getShiftSyncDir(pid);
+    return d === 'toGoogle' || d === 'both';
   };
   const syncPartnerShifts = Boolean(config.syncPartnerShiftsToOwnCalendar);
 
@@ -2098,8 +2111,7 @@ export async function syncWithGoogleCalendar(
     shift: ShiftEntry,
     targetKey: 'partnerA' | 'partnerB' | 'shared'
   ): boolean => {
-    // ペアカレ → Googleカレンダー送信が明示的に選ばれているパートナーのみ書き込む（Google→ペアカレ側へ二重書き込みしない！）
-    if (getShiftSyncDir(shift.partnerId) !== 'toGoogle') return false;
+    if (!canPushShift(shift.partnerId)) return false;
     if (targetKey === 'shared') return true;
     if (shift.partnerId === targetKey) return true;
     return syncPartnerShifts;
@@ -2313,8 +2325,8 @@ export async function syncWithGoogleCalendar(
         if (!s || !s.date) return false;
         const existingGId = s.googleEventIds?.[target.key];
         if (!existingGId) return false;
-        if (s.deletedAt) return getShiftSyncDir(s.partnerId) === 'toGoogle';
-        if (getShiftSyncDir(s.partnerId) !== 'toGoogle') return false;
+        if (s.deletedAt) return canPushShift(s.partnerId);
+        if (!canPushShift(s.partnerId)) return false;
         return !shouldSyncShiftToTarget(s, target.key);
       })
       .map((s) => ({
@@ -2367,9 +2379,10 @@ export async function syncWithGoogleCalendar(
         const inRange = s.date >= minDateStr && s.date <= maxDateStr;
         if (!inRange || !shouldSyncShiftToTarget(s, target.key)) return false;
         const existingGId = s.googleEventIds?.[target.key];
+        // 双方向(both)同期時にGoogleから取り込んだ既存シフトを二重書き戻ししないよう、
+        // 未紐付け または ペアカレ側で編集して googleCalSynced:false になったシフトのみ送信する
         if (!existingGId || !s.googleCalSynced) return true;
-        const sUpdatedMs = Date.parse(s.updatedAt || '') || 0;
-        return sUpdatedMs > lastSyncedMs;
+        return false;
       })
       .map((s) => buildShiftUpsertPayload(s, target.key));
 
@@ -2678,6 +2691,11 @@ export async function syncWithGoogleCalendar(
     // 2. Googleカレンダー側で採番された googleEventId をペアカレ側のイベントに記録
     const mapping = data.pushedMapping || data.idMap || {};
     const seenGoogleIdsInRemote = new Set<string>();
+    const deletedShiftGoogleIds = new Set<string>(
+      deletions
+        .filter((d) => d.id.startsWith(SHIFT_PAIRCAL_ID_PREFIX) && d.googleEventId)
+        .map((d) => String(d.googleEventId))
+    );
     const idBumpIso = new Date().toISOString();
 
     for (const delItem of deletions) {
@@ -2768,7 +2786,7 @@ export async function syncWithGoogleCalendar(
             !curShift.deletedAt &&
             (target.key === 'partnerA' || target.key === 'partnerB') &&
             curShift.partnerId === target.key &&
-            getShiftSyncDir(target.key) === 'fromGoogle'
+            canPullShift(target.key)
           ) {
             const remTimeMs = Date.parse(rem.updatedAt || '') || 0;
             const locTimeMs = Date.parse(curShift.updatedAt || '') || 0;
@@ -2812,10 +2830,8 @@ export async function syncWithGoogleCalendar(
       if (rem.title && /^🔔 ペアカレ通知連携テスト/.test(rem.title)) {
         continue;
       }
-      // 旧nscale由来の過去シフトイベントは勝手に予定・シフトへ取り込まない
-      if (rem.memo && rem.memo.trim() === '*nscale*') {
-        continue;
-      }
+      // ナスカレ(*nscale*)由来のイベントはシフト枠への自動取込のみ許可し、通常予定欄へは絶対に入れない
+      const isNscaleMemo = Boolean(rem.memo && rem.memo.trim() === '*nscale*');
 
       // Googleカレンダーに直接入力されたシフト名（勤務リストまたは定番シフト語彙に一致するもの）をペアカレの「シフト枠」へ自動取り込み！
       // ※シフトと一致したものは絶対に通常予定欄（store.events）へ入れない
@@ -2833,7 +2849,7 @@ export async function syncWithGoogleCalendar(
           ? explicitShiftPartner
           : undefined;
 
-      if (shiftTargetPartner && getShiftSyncDir(shiftTargetPartner) === 'fromGoogle') {
+      if (shiftTargetPartner && canPullShift(shiftTargetPartner)) {
         const partnerName = store.metadata.partners[shiftTargetPartner]?.name;
         const matchedStamp = matchStampForRemoteShift(
           rem.title || '',
@@ -2868,8 +2884,14 @@ export async function syncWithGoogleCalendar(
             : Boolean(genericShift?.isHolidayWork);
 
           if (!existingShift || existingShift.deletedAt) {
-            // 直前にペアカレ側で削除したシフトを古いGoogleデータで復活させない
-            if (!existingShift?.deletedAt || remTimeMs > locTimeMs + 2000) {
+            // 直前にペアカレ側で削除した同一Googleイベントは復活させないが、別IDのシフト（例: ナスカレ等）なら取り込む
+            const isSameDeletedRemoteEvent = Boolean(
+              existingShift?.deletedAt &&
+                ((existingShift.googleEventIds?.[target.key] &&
+                  existingShift.googleEventIds[target.key] === rem.googleEventId) ||
+                  deletedShiftGoogleIds.has(rem.googleEventId))
+            );
+            if (!isSameDeletedRemoteEvent || remTimeMs > locTimeMs + 2000) {
               nextShifts[shiftId] = {
                 id: shiftId,
                 date: rem.date,
@@ -2949,6 +2971,11 @@ export async function syncWithGoogleCalendar(
           }
           continue;
         }
+      }
+
+      // ナスカレ(*nscale*)由来のイベントはシフト一致しなかった場合（または取込OFF時）も通常予定欄へは入れない
+      if (isNscaleMemo) {
+        continue;
       }
 
       // すでにペアカレが作成したシフト出力用イベント（🐻ゆうと: ... / 🐰さや: ... 等）のみスキップ

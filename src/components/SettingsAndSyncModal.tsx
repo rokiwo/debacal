@@ -126,11 +126,11 @@ export const SettingsAndSyncModal: React.FC<SettingsAndSyncModalProps> = ({
   const [gcalSyncShifts, setGcalSyncShifts] = useState<boolean>(gcalSyncConfig.syncShifts ?? true);
   const [partnerAShiftSyncDir, setPartnerAShiftSyncDir] = useState<ShiftSyncDirection>(
     gcalSyncConfig.partnerAShiftSyncDirection ||
-      (gcalSyncConfig.syncShifts === false ? 'fromGoogle' : 'toGoogle')
+      (gcalSyncConfig.syncShifts === false ? 'fromGoogle' : 'both')
   );
   const [partnerBShiftSyncDir, setPartnerBShiftSyncDir] = useState<ShiftSyncDirection>(
     gcalSyncConfig.partnerBShiftSyncDirection ||
-      (gcalSyncConfig.syncShifts === false ? 'fromGoogle' : 'toGoogle')
+      (gcalSyncConfig.syncShifts === false ? 'fromGoogle' : 'both')
   );
   const [gcalSyncPartnerShifts, setGcalSyncPartnerShifts] = useState<boolean>(
     gcalSyncConfig.syncPartnerShiftsToOwnCalendar ?? false
@@ -168,7 +168,11 @@ export const SettingsAndSyncModal: React.FC<SettingsAndSyncModalProps> = ({
       sharedCalendarId: sharedCalendarId.trim(),
       partnerAShiftSyncDirection: partnerAShiftSyncDir,
       partnerBShiftSyncDirection: partnerBShiftSyncDir,
-      syncShifts: partnerAShiftSyncDir === 'toGoogle' || partnerBShiftSyncDir === 'toGoogle',
+      syncShifts:
+        partnerAShiftSyncDir === 'toGoogle' ||
+        partnerAShiftSyncDir === 'both' ||
+        partnerBShiftSyncDir === 'toGoogle' ||
+        partnerBShiftSyncDir === 'both',
       syncPartnerShiftsToOwnCalendar: gcalSyncPartnerShifts,
       syncRangePastDays: gcalSyncConfig.syncRangePastDays || 60,
       syncRangeFutureDays: gcalSyncConfig.syncRangeFutureDays || 180,
@@ -529,11 +533,11 @@ export const SettingsAndSyncModal: React.FC<SettingsAndSyncModalProps> = ({
     setGcalSyncShifts(gcalSyncConfig.syncShifts ?? true);
     setPartnerAShiftSyncDir(
       gcalSyncConfig.partnerAShiftSyncDirection ||
-        (gcalSyncConfig.syncShifts === false ? 'fromGoogle' : 'toGoogle')
+        (gcalSyncConfig.syncShifts === false ? 'fromGoogle' : 'both')
     );
     setPartnerBShiftSyncDir(
       gcalSyncConfig.partnerBShiftSyncDirection ||
-        (gcalSyncConfig.syncShifts === false ? 'fromGoogle' : 'toGoogle')
+        (gcalSyncConfig.syncShifts === false ? 'fromGoogle' : 'both')
     );
     setGcalSyncPartnerShifts(gcalSyncConfig.syncPartnerShiftsToOwnCalendar ?? false);
     setPartnerAGasUrl(gcalSyncConfig.partnerAGasUrl || '');
@@ -1818,14 +1822,14 @@ export const SettingsAndSyncModal: React.FC<SettingsAndSyncModalProps> = ({
                     </span>
                   </label>
 
-                  {/* 📅 シフト同期の方向選択（双方向同時ONによる競合バグを防ぐため1方向のみ選択） */}
+                  {/* 📅 シフト同期の方向選択（双方向・片方向・OFFをパートナー別に設定） */}
                   <div className="pt-2 border-t border-stone-200/70 space-y-2.5">
                     <div>
                       <div className="font-extrabold text-[#126875] text-xs">
-                        📅 シフトのGoogleカレンダー同期方向（どちらか1方向のみ選択）
+                        📅 シフトのGoogleカレンダー同期方向（パートナー別に設定）
                       </div>
                       <p className="text-[10px] text-stone-500 font-bold mt-0.5">
-                        ※両方ONにすると二重登録・競合が起きるため、各自「Google→ペアカレ」か「ペアカレ→Google」のどちらか片方だけ選べます
+                        ※「🔄 双方向」はGoogle（ナスカレ等）からの自動取込と、ペアカレでの編集反映を二重登録なしで両立します
                       </p>
                     </div>
 
@@ -1838,7 +1842,12 @@ export const SettingsAndSyncModal: React.FC<SettingsAndSyncModalProps> = ({
                           value: partnerAShiftSyncDir,
                           onChange: (v: ShiftSyncDirection) => {
                             setPartnerAShiftSyncDir(v);
-                            setGcalSyncShifts(v === 'toGoogle' || partnerBShiftSyncDir === 'toGoogle');
+                            setGcalSyncShifts(
+                              v === 'toGoogle' ||
+                                v === 'both' ||
+                                partnerBShiftSyncDir === 'toGoogle' ||
+                                partnerBShiftSyncDir === 'both'
+                            );
                           },
                           accent: 'bg-[#126875] text-white border-[#126875]',
                         },
@@ -1849,7 +1858,12 @@ export const SettingsAndSyncModal: React.FC<SettingsAndSyncModalProps> = ({
                           value: partnerBShiftSyncDir,
                           onChange: (v: ShiftSyncDirection) => {
                             setPartnerBShiftSyncDir(v);
-                            setGcalSyncShifts(partnerAShiftSyncDir === 'toGoogle' || v === 'toGoogle');
+                            setGcalSyncShifts(
+                              partnerAShiftSyncDir === 'toGoogle' ||
+                                partnerAShiftSyncDir === 'both' ||
+                                v === 'toGoogle' ||
+                                v === 'both'
+                            );
                           },
                           accent: 'bg-[#6638A6] text-white border-[#6638A6]',
                         },
@@ -1862,12 +1876,13 @@ export const SettingsAndSyncModal: React.FC<SettingsAndSyncModalProps> = ({
                         <div className="text-[11px] font-black text-stone-700">
                           {row.avatar} {row.name}のシフト同期
                         </div>
-                        <div className="grid grid-cols-3 gap-1">
+                        <div className="grid grid-cols-2 sm:grid-cols-4 gap-1">
                           {(
                             [
-                              { id: 'off' as const, label: '🚫 しない' },
+                              { id: 'both' as const, label: '🔄 双方向' },
                               { id: 'fromGoogle' as const, label: '📥 Google→ペアカレ' },
                               { id: 'toGoogle' as const, label: '📤 ペアカレ→Google' },
+                              { id: 'off' as const, label: '🚫 しない' },
                             ]
                           ).map((opt) => (
                             <button
@@ -1887,7 +1902,10 @@ export const SettingsAndSyncModal: React.FC<SettingsAndSyncModalProps> = ({
                       </div>
                     ))}
 
-                    {(partnerAShiftSyncDir === 'toGoogle' || partnerBShiftSyncDir === 'toGoogle') && (
+                    {(partnerAShiftSyncDir === 'toGoogle' ||
+                      partnerAShiftSyncDir === 'both' ||
+                      partnerBShiftSyncDir === 'toGoogle' ||
+                      partnerBShiftSyncDir === 'both') && (
                       <label className="flex items-center gap-2 cursor-pointer select-none">
                         <input
                           type="checkbox"
@@ -1896,7 +1914,7 @@ export const SettingsAndSyncModal: React.FC<SettingsAndSyncModalProps> = ({
                           className="w-4 h-4 rounded text-[#126875] focus:ring-[#56CFE1]"
                         />
                         <span className="font-bold text-stone-600 text-xs">
-                          👫 「ペアカレ→Google」設定のシフトを相手のGoogleカレンダーにも表示する
+                          👫 シフトを相手のGoogleカレンダーにも表示する
                         </span>
                       </label>
                     )}
